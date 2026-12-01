@@ -696,18 +696,18 @@ class InputSmokeInstrumentation : Instrumentation() {
                 closeSessionPanel()
                 check(count("/media/start")==starts && count("/login")==logins) {"Short app switch restarted the session"}
                 result.putString("short_background_return_retains_session","PASS")
-                phase = "60-second background deadline closes normally"
+                phase = "15-second background deadline closes normally"
                 val closeRequests = closeRequestCount()
                 uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME)
                 waitUntil { (activity as androidx.lifecycle.LifecycleOwner).lifecycle.currentState == androidx.lifecycle.Lifecycle.State.CREATED }
                 val backgroundAt = SystemClock.elapsedRealtime()
                 SystemClock.sleep(5_000)
                 check(count("/media/start")==starts && count("/login")==logins) {"Background session restarted"}
-                SystemClock.sleep((backgroundAt + 55_000 - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+                SystemClock.sleep((backgroundAt + 12_000 - SystemClock.elapsedRealtime()).coerceAtLeast(0))
                 check(closeRequestCount() == closeRequests) {"Background close started before the grace deadline"}
                 waitUntil(
-                    timeoutMs = (backgroundAt + 67_000 - SystemClock.elapsedRealtime()).coerceAtLeast(0),
-                    failureMessage = "Background close request did not arrive within the 60-second deadline tolerance",
+                    timeoutMs = (backgroundAt + 22_000 - SystemClock.elapsedRealtime()).coerceAtLeast(0),
+                    failureMessage = "Background close request did not arrive within the 15-second deadline tolerance",
                 ) { closeRequestCount() > closeRequests }
                 runOnMainSync {
                     targetContext.startActivity(Intent(targetContext,MainActivity::class.java).apply {

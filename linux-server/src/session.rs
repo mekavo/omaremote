@@ -5,7 +5,7 @@ use std::sync::{
 };
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const BACKGROUND_GRACE: Duration = Duration::from_secs(60);
+const BACKGROUND_GRACE: Duration = Duration::from_secs(15);
 
 const TICKET_TTL: Duration = Duration::from_secs(120);
 const TICKET_LIMIT: usize = 64;
@@ -901,9 +901,9 @@ mod tests {
             .start_with_policy(now, "phone", "lease-a", false)
             .unwrap();
         assert!(session.set_visibility(now, "phone", "lease-a", 1, true));
-        assert!(session.set_visibility(now + Duration::from_secs(49), "phone", "lease-a", 1, true));
-        assert!(session.set_visibility(now + Duration::from_secs(50), "phone", "lease-a", 2, true));
-        assert!(session.heartbeat(now + Duration::from_secs(59), "phone", "lease-a"));
+        assert!(session.set_visibility(now + Duration::from_secs(9), "phone", "lease-a", 1, true));
+        assert!(session.set_visibility(now + Duration::from_secs(10), "phone", "lease-a", 2, true));
+        assert!(session.heartbeat(now + Duration::from_secs(14), "phone", "lease-a"));
         assert!(!session.heartbeat(now + BACKGROUND_GRACE, "phone", "lease-a"));
         assert!(!session.can_resume("phone", "lease-a"));
         assert!(session.needs_lock());

@@ -7,7 +7,7 @@ internal class BackgroundSessionGracePeriod(
     private val schedule: (Long, () -> Unit) -> (() -> Unit),
     private val onExpired: () -> Unit,
 ) {
-    companion object { const val TIMEOUT_MILLIS = 60_000L }
+    companion object { const val TIMEOUT_MILLIS = 15_000L }
     private var deadline: Long? = null
     private var generation = 0L
     private var cancelScheduled: (() -> Unit)? = null

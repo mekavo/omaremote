@@ -138,7 +138,7 @@ client input only; they do not alter the host resolution or pointer settings.
 
 ## Brief app switches
 
-An established desktop session stays connected for up to **60 seconds** after
+An established desktop session stays connected for up to **15 seconds** after
 Omaremote goes into the background. Returning before the deadline retains the
 session and zoom position. Input stops and held mouse buttons are released when
 you leave. After the deadline, Omaremote disconnects and applies the selected

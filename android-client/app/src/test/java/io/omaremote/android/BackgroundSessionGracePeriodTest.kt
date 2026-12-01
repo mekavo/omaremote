@@ -17,14 +17,14 @@ class BackgroundSessionGracePeriodTest {
         }, { expired++ })
     }
 
-    @Test fun returningBeforeOneMinuteKeepsTheSessionAndRejectsLateCallbacks() {
+    @Test fun returningBeforeFifteenSecondsKeepsTheSessionAndRejectsLateCallbacks() {
         val f = Fixture()
         f.grace.leave()
-        assertEquals(60_000L, f.pending.single().delay)
-        f.now = 59_999
+        assertEquals(15_000L, f.pending.single().delay)
+        f.now = 14_999
         f.grace.enter()
         assertTrue(f.pending.single().cancelled)
-        f.now = 60_000
+        f.now = 15_000
         f.pending.single().action()
         assertEquals(0, f.expired)
     }
@@ -32,7 +32,7 @@ class BackgroundSessionGracePeriodTest {
     @Test fun expiryDisconnectsExactlyOnce() {
         val f = Fixture()
         f.grace.leave()
-        f.now = 60_000
+        f.now = 15_000
         f.pending.single().action()
         f.pending.single().action()
         f.grace.enter()
@@ -42,7 +42,7 @@ class BackgroundSessionGracePeriodTest {
     @Test fun returningAfterSleepExpiresEvenIfAndroidHasNotRunTheTimer() {
         val f = Fixture()
         f.grace.leave()
-        f.now = 90_000
+        f.now = 20_000
         f.grace.enter()
         f.pending.single().action()
         assertEquals(1, f.expired)
@@ -52,7 +52,7 @@ class BackgroundSessionGracePeriodTest {
         val f = Fixture()
         f.grace.leave()
         f.grace.cancel()
-        f.now = 90_000
+        f.now = 20_000
         f.pending.single().action()
         f.grace.enter()
         assertEquals(0, f.expired)
@@ -61,15 +61,15 @@ class BackgroundSessionGracePeriodTest {
     @Test fun repeatedBackgroundEventsDoNotExtendDeadlineButANewVisitGetsItsOwnDeadline() {
         val f = Fixture()
         f.grace.leave()
-        f.now = 30_000
+        f.now = 5_000
         f.grace.leave()
         assertEquals(1, f.pending.size)
         f.grace.enter()
         f.grace.leave()
-        f.now = 60_000
+        f.now = 15_000
         f.pending.first().action()
         assertEquals(0, f.expired)
-        f.now = 90_000
+        f.now = 20_000
         f.pending.last().action()
         assertEquals(1, f.expired)
     }
@@ -79,9 +79,9 @@ class BackgroundSessionGracePeriodTest {
         f.grace.leave()
         f.now = 10_000
         f.pending.single().action()
-        assertEquals(50_000L, f.pending.last().delay)
+        assertEquals(5_000L, f.pending.last().delay)
         assertEquals(0, f.expired)
-        f.now = 60_000
+        f.now = 15_000
         f.pending.last().action()
         assertEquals(1, f.expired)
     }

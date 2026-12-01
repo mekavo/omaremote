@@ -27,7 +27,7 @@ passing automated suite does not establish complete security.
   availability/recovery state even without the current control lease, as with
   the existing session readiness check. They cannot close, control or consume
   media from another lease. Revoke devices that should no longer be trusted.
-- With a matching host and client, the host starts a 60-second deadline when
+- With a matching host and client, the host starts a 15-second deadline when
   it first receives authenticated background state for the current lease.
   Heartbeats and repeated background reports cannot extend it. An expired
   lease is closed, and recovery follows its negotiated lock policy. The host

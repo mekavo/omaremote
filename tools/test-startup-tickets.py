@@ -234,10 +234,10 @@ for _ in sys.stdin:
         sent_at = time.monotonic()
         assert request("/session/heartbeat", background, **peer)[0] == 204
         acknowledged_at = time.monotonic()
-        for offset in (*range(4, 60, 4), 59):
+        for offset in (4, 8, 12, 14):
             time.sleep(max(0, sent_at + offset - time.monotonic()))
             assert request("/session/heartbeat", background, **peer)[0] == 204
-        time.sleep(max(0, acknowledged_at + 60.3 - time.monotonic()))
+        time.sleep(max(0, acknowledged_at + 15.3 - time.monotonic()))
         assert request("/session/visibility", {"sequence": 2, "background": False}, **peer)[0] == 409
         assert request("/session/heartbeat", {}, **peer)[0] == 409
         wait_for(lambda: not (state / "active-session").exists())
