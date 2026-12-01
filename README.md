@@ -13,6 +13,12 @@ desktop, including its screen and input, with anyone at the workstation.
 - Save hosts and encrypted credentials on Android.
 - Manage paired devices and sessions in the GTK host window.
 
+## Screenshots
+
+![Omarchy theme picker showing Gruvbox with the Omaremote shortcut dock below](assets/screenshots/omarchy-theme-picker.jpg)
+
+![Live Omarchy desktop with the Omaremote shortcut dock below](assets/screenshots/omarchy-remote-desktop.jpg)
+
 ## Install and connect
 
 Open [GitHub Releases](https://github.com/mekavo/omaremote/releases) and use the
