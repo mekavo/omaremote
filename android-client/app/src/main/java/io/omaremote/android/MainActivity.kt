@@ -1234,6 +1234,8 @@ private fun SessionScreen(
     val zoomState = remember(server?.id, viewportSession) { viewportSession?.zoomState ?: mutableStateOf(ZoomTransform.reset()) }
     var zoom by zoomState
     val desktopCursor = realtime?.frameCursor
+    val relativeDrag = server?.let { DesktopStream.supportsRelativeDrag(it.address, token) } == true
+    val trackpadDrag = desktopCursor != null || relativeDrag
     val hostCursor = realtime?.cursorPosition
     val hostCursorRevision = realtime?.cursorRevision
     LaunchedEffect(activeBinding) {
@@ -1254,9 +1256,9 @@ private fun SessionScreen(
         inputMode = mode
         sessionPreferences.edit().putString("input_mode_${server?.id}", mode).apply()
     }
-    DisposableEffect(inputReady, inputMode) {
+    DisposableEffect(inputReady, inputMode, trackpadDrag) {
         val reminder = if (inputReady) android.widget.Toast.makeText(context,
-            if (inputMode == "Trackpad" && desktopCursor != null) "Trackpad: slide to move · Double-tap and hold to drag"
+            if (inputMode == "Trackpad" && trackpadDrag) "Trackpad: slide to move · Double-tap and hold to drag"
             else if (inputMode == "Trackpad") "Trackpad: slide to move · Tap to click"
             else "Direct touch: tap to click · Drag to select or move",
             android.widget.Toast.LENGTH_LONG) else null
@@ -1465,7 +1467,7 @@ private fun SessionScreen(
                         if (previousButtons != 0) releasePointerButtons(server.address, token, activeBinding)
                     }
                 }
-                .pointerInput(server?.id, activeBinding, inputMode, remoteWidth, remoteHeight, frameSize, desktopCursor, inputReady, showPanel, showSessionModal, softwareKeyboard, trackpadPreferences) {
+                .pointerInput(server?.id, activeBinding, inputMode, remoteWidth, remoteHeight, frameSize, desktopCursor, trackpadDrag, inputReady, showPanel, showSessionModal, softwareKeyboard, trackpadPreferences) {
                     if (!inputReady || showPanel || showSessionModal || server == null || activeBinding == null) return@pointerInput
                     val trackpad = inputMode == "Trackpad"
                     val viewport = size
@@ -1474,13 +1476,20 @@ private fun SessionScreen(
                             desktopPoint(p.x, p.y, viewport.width, viewport.height, remoteWidth, remoteHeight, false)
                         }
                     detectRemoteTouch(trackpad, trackpadPreferences, insideDesktop = { map(it) != null },
-                        tapDragEnabled = trackpad && desktopCursor != null) { action ->
+                        tapDragEnabled = trackpad && trackpadDrag) { action ->
                         when (action) {
                             RemoteTouch.Keyboard -> setSoftwareKeyboard(!softwareKeyboard)
                             is RemoteTouch.DesktopSwipe -> sendShortcut(action.direction.chord, requestKeyboard = false)
-                            is RemoteTouch.Hold -> desktopCursor?.position()?.let { (x, y) ->
+                            is RemoteTouch.Hold -> {
                                 focusRemoteInput()
-                                sendPointer(server.address, token, PointerPacket(x, y, action.buttons, false), activeBinding)
+                                val position = desktopCursor?.position()
+                                if (position == null) {
+                                    postJson(server.address, token, "/input",
+                                        "{\"type\":\"pointer-buttons\",\"buttons\":${action.buttons}}", activeBinding,
+                                        onComplete = { recoverFailedPointerTransition(server.address, token, activeBinding, it) })
+                                } else {
+                                    sendPointer(server.address, token, PointerPacket(position.first, position.second, action.buttons, false), activeBinding)
+                                }
                             }
                             RemoteTouch.Release -> releasePointerButtons(server.address, token, activeBinding)
                             is RemoteTouch.Click -> {
@@ -2377,7 +2386,8 @@ private fun startFrameLoop(address: String, token: String, fingerprint: String, 
                         throw HostResponseFailure(status,ConnectionStage.DESKTOP,code)
                     }
                     val lease = validatedSessionId(connection.getHeaderField("X-Omaremote-Session"))
-                    if (!DesktopStream.setLease(generation, lease)) return@Thread
+                    val relativeDrag = connection.getHeaderField("X-Omaremote-Relative-Drag") == "1"
+                    if (!DesktopStream.setLease(generation, lease, relativeDrag)) return@Thread
                     signInBudget.acceptedLease(lease)
                     val reader = DesktopFrameReader(connection.inputStream)
                     while (DesktopStream.isCurrent(generation)) {
@@ -2512,7 +2522,7 @@ private object ControlRequests {
             mergePointerMotion(first.pointer, second.pointer)?.let { first.copy(pointer = it) }
         } else null
     }, onDiscard = { request -> complete(request, Result.failure(java.util.concurrent.CancellationException("Input request discarded"))) },
-        essential = { it.path == "/session/close" || it.body == RELEASE_POINTER_BUTTONS || it.pointer?.motionOnly == false },
+        essential = { it.path == "/session/close" || it.body == RELEASE_POINTER_BUTTONS || it.body.startsWith("{\"type\":\"pointer-buttons\"") || it.pointer?.motionOnly == false },
     ) delivery@ { request ->
         val binding = ControlBinding(request.fingerprint, request.sessionId)
         if(request.path!="/session/close" && DesktopStream.bindingFor(request.address,request.token)!=binding) {
@@ -2581,7 +2591,7 @@ private fun fetchClipboard(address: String, token: String, onResult: (Result<Str
 // Own the active connection independently of recomposition. Generation checks
 // reject queued frames and reconnect attempts from a previous session.
 private object DesktopStream {
-    private data class Target(val address: String, val token: String, val fingerprint: String, val sessionId: String? = null, val lockOnExit: Boolean = true, val attempt: Long, val startupTicket: String? = null)
+    private data class Target(val address: String, val token: String, val fingerprint: String, val sessionId: String? = null, val lockOnExit: Boolean = true, val attempt: Long, val startupTicket: String? = null, val relativeDrag: Boolean = false)
     private val lifecycle = DesktopConnectionLifecycle<Target>()
     private val closeCallbacks = SessionCloseCallbacks()
     private val generation: Long get() = lifecycle.generation()
@@ -2680,9 +2690,12 @@ private object DesktopStream {
             target?.startupTicket?.let { it != lifecycle.cleanupTarget(value)?.sessionId } == true &&
             realtime?.startupMayNeedCleanup() == true
 
-    @Synchronized fun setLease(value: Long, id: String): Boolean {
+    @Synchronized fun supportsRelativeDrag(address: String, token: String): Boolean =
+        target?.let { it.address == address && it.token == token && it.relativeDrag } == true
+
+    @Synchronized fun setLease(value: Long, id: String, relativeDrag: Boolean = false): Boolean {
         if (!acceptsNewWork(value)) return false
-        val accepted = target?.copy(sessionId = id) ?: return false
+        val accepted = target?.copy(sessionId = id, relativeDrag = relativeDrag) ?: return false
         if (!lifecycle.acceptedLease(value, accepted)) return false
         if (target?.sessionId != id) {
             visibilitySequence = 0

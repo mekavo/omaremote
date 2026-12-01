@@ -140,6 +140,17 @@ class HostSessionIntegrationTest {
                 val invalid = connection("/clipboard")
                 try { assertEquals(500, invalid.responseCode) } finally { invalid.disconnect() }
             }
+            val events = File(dir, "events.jsonl")
+            val beforeRelativeDrag = events.readText().length
+            assertEquals(204, post("/input", """{"type":"pointer-buttons","buttons":1}"""))
+            assertEquals(204, post("/input", """{"type":"move","dx":17,"dy":-9}"""))
+            assertEquals(204, post("/input", """{"type":"pointer-buttons","buttons":0}"""))
+            val relativeDrag = events.readText().substring(beforeRelativeDrag)
+            val press = relativeDrag.indexOf("0x40")
+            val move = relativeDrag.indexOf("""["mousemove", "--", "17", "-9"]""")
+            val release = relativeDrag.indexOf("0x80")
+            assertTrue("Relative drag must press, move, and release in order", press >= 0 && move > press && release > move)
+            assertFalse("Relative drag must not warp the host cursor", relativeDrag.contains("hyprctl"))
             assertEquals(204, post("/input", """{"type":"pointer","x":10,"y":20,"buttons":1}"""))
             assertEquals(204, post("/input", """{"type":"pointer","x":20,"y":30,"buttons":1}"""))
             assertEquals(204, post("/input", """{"type":"pointer","x":30,"y":40,"buttons":0}"""))
@@ -148,7 +159,6 @@ class HostSessionIntegrationTest {
             assertEquals(204, post("/input", """{"type":"release-buttons"}"""))
             assertEquals(204, post("/input", """{"type":"scroll","amount":1}"""))
             assertEquals(204, post("/input", """{"type":"pointer","x":10,"y":20,"buttons":1}"""))
-            val events = File(dir, "events.jsonl")
             val releaseCodes = "[\"click\", \"--next-delay=1\", \"0x80\", \"0x81\", \"0x82\"]"
             val releasesBeforeReplacement = events.readLines().count { it.contains(releaseCodes) }
             val oldLease = lease

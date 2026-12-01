@@ -2074,7 +2074,7 @@ fn stream_frames(
         }
     };
     let mut first_frame = Some(first_frame);
-    stream.write_all(format!("HTTP/1.1 200 OK\r\nX-Omaremote-Protocol: 2\r\nX-Omaremote-Session: {lease}\r\nContent-Type: multipart/x-mixed-replace; boundary=omaremote-frame\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n").as_bytes())?;
+    stream.write_all(format!("HTTP/1.1 200 OK\r\nX-Omaremote-Protocol: 2\r\nX-Omaremote-Session: {lease}\r\nX-Omaremote-Relative-Drag: 1\r\nContent-Type: multipart/x-mixed-replace; boundary=omaremote-frame\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n").as_bytes())?;
     loop {
         if !activity
             .lock()
@@ -2235,7 +2235,10 @@ fn handle_session_input(body: &str, state: Option<&mut session::Session>) -> std
         }
         return handle_input(body);
     }
-    if !matches!(kind.as_str(), "pointer" | "release-buttons") {
+    if !matches!(
+        kind.as_str(),
+        "pointer" | "pointer-buttons" | "release-buttons"
+    ) {
         return match state.as_ref().and_then(|s| s.display_output.as_ref()) {
             Some(output) => handle_input_on(body, Some(&output.name)),
             None => handle_input(body),
@@ -2250,13 +2253,17 @@ fn handle_session_input(body: &str, state: Option<&mut session::Session>) -> std
         state.set_mouse_buttons(0);
         return Ok(());
     }
-    let x = json_number(body, "x")?;
-    let y = json_number(body, "y")?;
     let buttons = json_number(body, "buttons")?;
     if buttons > 7 {
         return Err(std::io::Error::other("unsupported pointer buttons"));
     }
+    let position = if kind == "pointer" {
+        Some((json_number(body, "x")?, json_number(body, "y")?))
+    } else {
+        None
+    };
     if let Some(control) = state.private_control.as_mut() {
+        let (x, y) = position.ok_or_else(|| std::io::Error::other("pointer position required"))?;
         let selected = state
             .display_output
             .as_ref()
@@ -2269,15 +2276,17 @@ fn handle_session_input(body: &str, state: Option<&mut session::Session>) -> std
         return result;
     }
     let result = (|| {
-        if !move_pointer_to(
-            x,
-            y,
-            state.display_output.as_ref().map(|o| o.name.as_str()),
-            state.display_output.as_ref().map(|o| o.layout),
-        )?
-        .success()
-        {
-            return Err(std::io::Error::other("pointer move failed"));
+        if let Some((x, y)) = position {
+            if !move_pointer_to(
+                x,
+                y,
+                state.display_output.as_ref().map(|o| o.name.as_str()),
+                state.display_output.as_ref().map(|o| o.layout),
+            )?
+            .success()
+            {
+                return Err(std::io::Error::other("pointer move failed"));
+            }
         }
         mouse::transition(state.mouse_buttons(), buttons as u8)
     })();
