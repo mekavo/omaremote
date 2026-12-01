@@ -104,6 +104,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.view.WindowCompat
@@ -1200,6 +1201,8 @@ private fun SessionScreen(
     val sendingText = textSubmission != null
     var textDeliveryError by remember { mutableStateOf<String?>(null) }
     var clipboardBusy by remember { mutableStateOf(false) }
+    var clipboardWrite by remember { mutableStateOf<Any?>(null) }
+    var clipboardMessage by remember { mutableStateOf<String?>(null) }
     var showPanel by remember { mutableStateOf(false) }
     var showCustomShortcuts by remember { mutableStateOf(false) }
     var showMoveWindow by remember { mutableStateOf(false) }
@@ -1244,6 +1247,8 @@ private fun SessionScreen(
             textDeliveryError = "Desktop changed before text delivery was confirmed. Check it before resending."
         }
         clipboardBusy=false
+        clipboardWrite = null
+        clipboardMessage = null
         showMoveWindow=false
     }
     val inputReady = sessionVisible && status == "Live desktop connected" && server != null && activeBinding != null
@@ -1668,10 +1673,12 @@ private fun SessionScreen(
             visible = showPanel,
             enter = fadeIn(),
             exit = fadeOut(),
-            modifier = Modifier.fillMaxSize(),
+            modifier = if (textTools) Modifier.align(Alignment.BottomCenter).widthIn(max = 640.dp)
+                .fillMaxWidth().fillMaxHeight(.72f) else Modifier.fillMaxSize(),
         ) {
             Surface(
                 modifier = Modifier.fillMaxSize(),
+                shape = if (textTools) RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp) else RectangleShape,
                 color = MaterialTheme.colorScheme.surfaceContainer,
             ) {
                 val controlsScroll = rememberScrollState()
@@ -1723,7 +1730,7 @@ private fun SessionScreen(
                             val draftError = if (validDraft) textDeliveryError else "Use up to 4 KB of text without control characters."
                             OutlinedTextField(
                                 value = remoteText,
-                                onValueChange = { remoteText = it; textDeliveryError = null },
+                                onValueChange = { remoteText = it; textDeliveryError = null; clipboardMessage = null },
                                 label = { Text("Text to send") },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                                 modifier = Modifier.fillMaxWidth().testTag("session-text-draft"),
@@ -1733,35 +1740,75 @@ private fun SessionScreen(
                                 supportingText = draftError?.let { message -> { Text(message) } },
                             )
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(shape = OmaremoteButtonShape,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    onClick = {
-                                        server?.let { selected ->
-                                            val binding = activeBinding ?: return@let
-                                            val submitted = remoteText
-                                            val submission = Any()
-                                            textSubmission = submission
-                                            textDeliveryError = null
-                                            sendText(selected.address, token, submitted, binding) { result ->
-                                                if (textSubmission !== submission ||
-                                                    DesktopStream.bindingFor(selected.address, token) != binding
-                                                ) return@sendText
-                                                textSubmission = null
-                                                if (result.isSuccess) {
-                                                    if (remoteText == submitted) remoteText = ""
-                                                } else {
-                                                    textDeliveryError = "Delivery was unconfirmed. Check the desktop before resending."
+                                val available = remoteText.isNotEmpty() && inputReady && clipboardWrite == null && !sendingText
+                                fun copyDraft(pasteKey: String? = null) {
+                                    val selected = server ?: return
+                                    val binding = activeBinding ?: return
+                                    val operation = Any()
+                                    clipboardWrite = operation
+                                    clipboardMessage = null
+                                    fun current() = clipboardWrite === operation &&
+                                        DesktopStream.bindingFor(selected.address, token) == binding
+                                    sendClipboard(selected.address, token, remoteText, binding) { result ->
+                                        if (!current()) return@sendClipboard
+                                        if (result.isFailure || pasteKey == null) {
+                                            clipboardWrite = null
+                                            clipboardMessage = if (result.isSuccess) "Copied to desktop clipboard."
+                                                else "Copy failed. Your draft is still here."
+                                        } else {
+                                            // Reveal the focused desktop before injecting the paste chord.
+                                            showPanel = false
+                                            sendKey(selected.address, token, pasteKey, binding) { pasted ->
+                                                if (!current()) return@sendKey
+                                                clipboardWrite = null
+                                                if (pasted.isFailure) {
+                                                    clipboardMessage = "Paste was unconfirmed. Check the desktop before retrying."
+                                                    android.widget.Toast.makeText(context, clipboardMessage, android.widget.Toast.LENGTH_LONG).show()
                                                 }
                                             }
                                         }
-                                    },
-                                    enabled = remoteText.isNotEmpty() && validDraft && inputReady && !sendingText,
-                                ) { Text(if (sendingText) "Sending…" else "Send") }
-                                OutlinedButton(shape = OmaremoteButtonShape,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    onClick = { server?.let { sendClipboard(it.address, token, remoteText) } },
-                                    enabled = remoteText.isNotEmpty() && inputReady,
-                                ) { Text("Copy text to desktop") }
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(shape = OmaremoteButtonShape, modifier = Modifier.weight(1f),
+                                        onClick = { copyDraft("ctrl+v") }, enabled = available) { Text("Paste") }
+                                    OutlinedButton(shape = OmaremoteButtonShape, modifier = Modifier.weight(1f),
+                                        onClick = { copyDraft("ctrl+shift+v") }, enabled = available) { Text("Paste in terminal") }
+                                }
+                                var moreTextActions by remember { mutableStateOf(false) }
+                                TextButton(onClick = { moreTextActions = !moreTextActions }) {
+                                    Text(if (moreTextActions) "Fewer text actions" else "More text actions")
+                                }
+                                if (moreTextActions) {
+                                    Button(shape = OmaremoteButtonShape,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        onClick = {
+                                            server?.let { selected ->
+                                                val binding = activeBinding ?: return@let
+                                                val submitted = remoteText
+                                                val submission = Any()
+                                                textSubmission = submission
+                                                textDeliveryError = null
+                                                sendText(selected.address, token, submitted, binding) { result ->
+                                                    if (textSubmission !== submission ||
+                                                        DesktopStream.bindingFor(selected.address, token) != binding
+                                                    ) return@sendText
+                                                    textSubmission = null
+                                                    if (result.isSuccess) {
+                                                        if (remoteText == submitted) remoteText = ""
+                                                    } else {
+                                                        textDeliveryError = "Delivery was unconfirmed. Check the desktop before resending."
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        enabled = remoteText.isNotEmpty() && validDraft && inputReady && !sendingText && clipboardWrite == null,
+                                    ) { Text(if (sendingText) "Sending…" else "Type text") }
+                                    OutlinedButton(shape = OmaremoteButtonShape, modifier = Modifier.fillMaxWidth(),
+                                        onClick = { copyDraft() }, enabled = available) { Text("Copy text to desktop") }
+                                }
+                                if (clipboardWrite != null) Text("Sending to desktop…")
+                                clipboardMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                             }
                             OutlinedButton(shape = OmaremoteButtonShape, onClick = {
                                 server?.let { selected ->
@@ -1829,11 +1876,13 @@ private fun SessionScreen(
 
                         }
                     }
-                    HorizontalDivider()
-                    OutlinedButton(shape = OmaremoteButtonShape,
-                        onClick = onBack,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                    ) { Text(if (lockOnExit) "Disconnect & lock" else "Disconnect") }
+                    if (!textTools) {
+                        HorizontalDivider()
+                        OutlinedButton(shape = OmaremoteButtonShape,
+                            onClick = onBack,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                        ) { Text(if (lockOnExit) "Disconnect & lock" else "Disconnect") }
+                    }
                 }
             }
         }
@@ -2498,8 +2547,8 @@ private fun sendKey(
     postJson(address, token, "/input", org.json.JSONObject().put("type", "key").put("key", key).toString(), binding, onComplete)
 }
 
-private fun sendClipboard(address: String, token: String, text: String) {
-    postJson(address, token, "/clipboard", org.json.JSONObject().put("text", text).toString())
+private fun sendClipboard(address: String, token: String, text: String, binding: ControlBinding, onComplete: (Result<Unit>) -> Unit) {
+    postJson(address, token, "/clipboard", org.json.JSONObject().put("text", text).toString(), binding, onComplete)
 }
 
 private fun postJson(address: String, token: String, path: String, body: String, binding: ControlBinding? = DesktopStream.bindingFor(address, token), onComplete: ((Result<Unit>) -> Unit)? = null) {

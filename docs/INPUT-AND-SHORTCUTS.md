@@ -109,11 +109,16 @@ keyboard, and closes if the session/binding changes. No host update is needed.
 
 ### Session tools organization
 
-Text & clipboard is a dock action, separate from the gear screen. It contains
-text transfer, clipboard tools and editing keys/right-click. The star opens
-Shortcuts, combining custom entries and additional built-in Navigation/Tools
-commands. Session settings keeps input preferences, dock visibility, help and
-connection diagnostics; it has no clipboard tab or editing grid.
+Open **Text & clipboard** from the dock to paste into the focused desktop app.
+Use **Paste** for an ordinary text field or **Paste in terminal** for a terminal
+that uses Ctrl+Shift+V. The panel closes after the workstation confirms the
+clipboard copy so you can see the paste. **Copy from desktop** transfers text
+in the opposite direction. **More text actions** offers **Type text** and
+**Copy text to desktop** for apps that require a different workflow.
+
+The star opens Shortcuts, combining custom entries and additional built-in
+Navigation/Tools commands. Session settings contains input preferences, dock
+visibility, help and connection diagnostics.
 
 A fresh, never-initialized custom list contains Keybindings (Super+K). Existing
 saved lists—including deliberately empty lists—are preserved. The default is

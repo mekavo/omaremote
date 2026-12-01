@@ -1404,7 +1404,20 @@ class InputSmokeInstrumentation : Instrumentation() {
                 awaitNode { draftField(it) && it.text?.toString()?.contains(value) == true }
             }
             setDraft(draft)
+            phase = "terminal paste copies before sending the shortcut and reveals the desktop"
+            val beforePaste = events().length()
+            click(awaitScrollableNode { it.text?.toString() == "Paste in terminal" })
+            waitUntil {
+                val data = events()
+                val pasteEvents = (beforePaste until data.length()).map { data.getJSONObject(it) }
+                val copied = pasteEvents.indexOfFirst { it.optString("path") == "/clipboard" && it.optJSONObject("body")?.optString("text") == draft }
+                val pasted = pasteEvents.indexOfFirst { it.optString("path") == "/input" && it.optJSONObject("body")?.optString("key") == "ctrl+shift+v" }
+                copied >= 0 && pasted > copied
+            }
+            waitUntil { findNode(draftField) == null }
+            openTextTools()
             phase = "clipboard outbound and failed/successful inbound"
+            click(awaitScrollableNode { it.text?.toString() == "More text actions" })
             val copyToDesktop = awaitScrollableNode { it.text?.toString() == "Copy text to desktop" }
             if (arguments.getString("mode") == "session-media") saveScreenshot("input-smoke-menu.png", activity)
             click(copyToDesktop)
@@ -1428,7 +1441,8 @@ class InputSmokeInstrumentation : Instrumentation() {
             waitUntil { clipboard.primaryClip?.getItemAt(0)?.text?.toString() == draft }
             phase = "send the draft as desktop keyboard text"
             fun sendDraft(value: String) {
-                click(awaitScrollableNode { it.text?.toString() == "Send" })
+                findNode { it.text?.toString() == "More text actions" }?.let { click(it) }
+                click(awaitScrollableNode { it.text?.toString() == "Type text" })
                 waitUntil { inputBodies(offset).any { it.optString("type") == "text" && it.optString("text") == value } }
                 // Recreate the editor semantics. API 28 can cache the prior
                 // editable text after a programmatic Compose value change.
