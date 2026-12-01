@@ -46,10 +46,17 @@ internal suspend fun PointerInputScope.detectRemoteTouch(
     var glide: Job? = null
     val tapDrag = TapDragTracker(viewConfiguration.doubleTapMinTimeMillis,
         viewConfiguration.doubleTapTimeoutMillis, maxOf(viewConfiguration.touchSlop * 2, 32.dp.toPx()))
+    var pendingClick: RemoteTouch.Click? = null
+    var pendingClickJob: Job? = null
+    fun takePendingClick(): RemoteTouch.Click? {
+        pendingClickJob?.cancel()
+        return pendingClick.also { pendingClick = null }
+    }
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
         glide?.cancel()
         if (down.isConsumed || down.type == PointerType.Mouse) {
+            takePendingClick()?.let(emit)
             tapDrag.reset()
             return@awaitEachGesture
         }
@@ -60,8 +67,12 @@ internal suspend fun PointerInputScope.detectRemoteTouch(
         val slop = viewConfiguration.touchSlop
         val trackpadSlop = minOf(slop, 4.dp.toPx())
         val longPress = viewConfiguration.longPressTimeoutMillis
-        val tapDragFingers = if (trackpad && tapDragEnabled)
+        val matchedFingers = if (trackpad && tapDragEnabled)
             tapDrag.begin(down.uptimeMillis, down.position.x, down.position.y) else 0
+        val firstClick = takePendingClick()
+        val tapDragFingers = if (matchedFingers == 1 && firstClick == null) 0 else matchedFingers
+        var deferredFirstClick = firstClick.takeIf { tapDragFingers == 1 }
+        if (tapDragFingers != 1) firstClick?.let(emit)
         tapDrag.reset()
         var gesture = Gesture.Pending
         var completedTap = false
@@ -94,6 +105,7 @@ internal suspend fun PointerInputScope.detectRemoteTouch(
                     }
                 } else awaitPointerEvent(PointerEventPass.Initial)
                 if (event == null) {
+                    deferredFirstClick = null
                     gesture = Gesture.TrackpadDrag
                     heldButtons = tapDragFingers
                     emit(RemoteTouch.Hold(heldButtons))
@@ -107,6 +119,10 @@ internal suspend fun PointerInputScope.detectRemoteTouch(
                 if (joining.isNotEmpty() && (lifted || gesture != Gesture.Pending)) break
                 joining.forEach { origins[it.id] = it.position; holdStartedAt = it.uptimeMillis }
                 changes.forEach { positions[it.id] = it.position; it.consume() }
+                if (origins.size > 1) {
+                    deferredFirstClick?.let(emit)
+                    deferredFirstClick = null
+                }
                 if (origins.size > 3) break
                 tapCandidate = tapCandidate && changes.all {
                     (it.position - (origins[it.id] ?: it.position)).getDistance() <= slop
@@ -146,13 +162,24 @@ internal suspend fun PointerInputScope.detectRemoteTouch(
                                 }
                             }
                             1 -> if (trackpad || insideDesktop(down.position)) {
-                                run {
-                                    emit(RemoteTouch.Click(down.position, right = elapsed >= longPress))
-                                    if (trackpad && tapDragEnabled && elapsed < longPress) {
-                                        tapDrag.tapped(releasedAt, down.position.x, down.position.y)
-                                        completedTap = true
+                                val click = RemoteTouch.Click(down.position, right = elapsed >= longPress)
+                                val first = deferredFirstClick
+                                if (first != null) {
+                                    emit(first)
+                                    if (elapsed < longPress) emit(click)
+                                } else if (trackpad && tapDragEnabled && elapsed < longPress) {
+                                    // Wait until a possible second touch resolves. A drag must
+                                    // send one button-down, since desktops recognize a double
+                                    // click on the second press even before it is released.
+                                    pendingClick = click
+                                    tapDrag.tapped(releasedAt, down.position.x, down.position.y)
+                                    completedTap = true
+                                    pendingClickJob = launch {
+                                        delay(viewConfiguration.doubleTapTimeoutMillis)
+                                        pendingClick?.let(emit)
+                                        pendingClick = null
                                     }
-                                }
+                                } else emit(click)
                             }
                         }
                     }
@@ -208,6 +235,7 @@ internal suspend fun PointerInputScope.detectRemoteTouch(
                             heldButtons = if (tapDragFingers == 1) 1 else 0
                             gesture = if (heldButtons != 0) Gesture.TrackpadDrag else Gesture.Move
                             if (heldButtons != 0) {
+                                deferredFirstClick = null
                                 emit(RemoteTouch.Hold(heldButtons))
                                 dragMoved = true
                             }
