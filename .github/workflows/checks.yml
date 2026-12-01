@@ -1,0 +1,67 @@
+name: Source checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: source-checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host-and-helpers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Rust toolchain
+        run: rustup toolchain install 1.96.1 --profile minimal --component rustfmt --component clippy && rustup default 1.96.1
+      - name: Host and installer dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-gi gir1.2-gtk-3.0 desktop-file-utils libpam0g-dev ffmpeg python3-pil
+      - name: Rust formatting
+        run: cargo fmt --manifest-path linux-server/Cargo.toml -- --check
+      - name: Rust tests
+        run: cargo test --locked --manifest-path linux-server/Cargo.toml
+      - name: Clippy
+        run: cargo clippy --locked --manifest-path linux-server/Cargo.toml --all-targets -- -D warnings
+      - name: Release host build
+        run: cargo build --locked --release --manifest-path linux-server/Cargo.toml
+      - name: Isolated installer
+        run: PATH="/usr/bin:$PATH" /usr/bin/python3 tools/test-owner-install.py
+      - name: Startup cancellation and background deadline
+        run: python3 tools/test-startup-tickets.py
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      OMAREMOTE_TEST_HOST: ${{ github.workspace }}/linux-server/target/release/omaremote-host
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Select JDK17 and host test prerequisites
+        run: |
+          echo "JAVA_HOME=${JAVA_HOME_17_X64:?JDK17 missing}" >> "$GITHUB_ENV"
+          rustup toolchain install 1.96.1 --profile minimal
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libpam0g-dev
+      - name: Verify Gradle8.13 wrapper JAR
+        run: |
+          echo '81a82aaea5abcc8ff68b3dfcb58b3c3c429378efd98e7433460610fecd7ae45f  android-client/gradle/wrapper/gradle-wrapper.jar' | sha256sum --check
+      - name: Android SDK prerequisites
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0"'
+      - name: Isolated real host for Android TLS tests
+        run: cargo +1.96.1 build --locked --release --manifest-path linux-server/Cargo.toml
+      - name: Android build, unit tests and lint
+        run: >-
+          ./android-client/gradlew -p android-client --no-daemon
+          :app:assembleDebug :app:assembleRelease :app:assembleDebugAndroidTest
+          :app:testDebugUnitTest :app:testReleaseUnitTest :app:lintDebug :app:lintRelease

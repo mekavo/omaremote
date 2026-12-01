@@ -1,0 +1,48 @@
+{
+  "publication_status": "hold",
+  "candidate_version_code": 82,
+  "configuration": "releaseRuntimeClasspath",
+  "runtime_module_count": 84,
+  "cached_artifact_count": 57,
+  "scope": "Maven declarations and cached artifact notice inspection, including BOM/constraints; not a complete native/component SBOM or legal approval",
+  "dependency_declaration_file": "android-client/app/build.gradle.kts",
+  "dependency_declaration_sha256": "ff3956ee813b06d3f06f9cff752624c90bba908f6886fe54b2ba305505033087",
+  "files": [
+    {
+      "path": "runtime-modules.json",
+      "sha256": "ee0853085fbb916d5dcbe8193bcecd05ab4e5bfe32199e493812d144a7b3c390",
+      "provenance": "Actual74 releaseRuntimeClasspath; matches audited baseline"
+    },
+    {
+      "path": "pom-declarations.json",
+      "sha256": "8592aec796c12da573218d351298027557fa135a0bfc393d2ff648297becfae8",
+      "provenance": "Resolved POM license declarations; includes inherited Guava declaration"
+    },
+    {
+      "path": "artifact-inspection.json",
+      "sha256": "9715ee72f18b4f55196e39ecdff34eb97d70b451632574783e8d47dcaf4b2ae1",
+      "provenance": "Cached AAR/JAR notice inspection of the coordinate-equivalent baseline graph"
+    },
+    {
+      "path": "APACHE-2.0.txt",
+      "sha256": "809fa1ed21450f59827d1e9aec720bbc4b687434fa22283c6cb5dd82a47ab9c0",
+      "provenance": "Exact packaged source asset: android-client/app/src/main/assets/licenses/APACHE-2.0.txt"
+    },
+    {
+      "path": "WEBRTC-NOTICES.txt",
+      "sha256": "d1f9382c6878ac024155fd6d44a5977329108bb8b0a01cea40e4a2f1d7de252e",
+      "provenance": "Exact packaged source asset: android-client/app/src/main/assets/licenses/WEBRTC.md"
+    },
+    {
+      "path": "WEBRTC-SOURCE.txt",
+      "sha256": "51dd0612f184054ef61a702a61585fedfbdda77eb916573ca9723f3697fcffb7",
+      "provenance": "Exact packaged source asset: android-client/app/src/main/assets/licenses/SOURCE.txt"
+    },
+    {
+      "path": "JETBRAINS-MONO-OFL.txt",
+      "sha256": "30f0c136e3c88e422d0791acd97238870f9054a9729bc34cf2ff0d4ed8cac4ad",
+      "provenance": "Exact packaged source asset: android-client/app/src/main/assets/licenses/jetbrains_mono_OFL.txt"
+    }
+  ],
+  "runtime_verification": "Candidate 80 re-resolved offline: identical 84 modules and 57 unique artifact files/hashes; 58 Gradle artifact entries include duplicate androidx.core:core:1.13.1. No dependency, codec or notice changes."
+}

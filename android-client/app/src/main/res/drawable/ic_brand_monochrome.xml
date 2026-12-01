@@ -1,0 +1,11 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <group android:pivotX="54" android:pivotY="54" android:scaleX="0.58" android:scaleY="0.58">
+    <!-- Single-color version of the stepped ring and opposing remote arrows. -->
+    <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
+        android:pathData="M36,12H72V18H84V24H90V36H96V72H90V84H84V90H72V96H36V90H24V84H18V72H12V36H18V24H24V18H36Z M39,24V30H30V39H24V69H30V78H39V84H69V78H78V69H84V39H78V30H69V24Z" />
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M37,58V43Q37,36 44,36H62Q66,36 66,40Q66,44 62,44H46Q45,44 45,46V53Z M71,50L63,45V57Z M37,67L45,72V60Z M46,62L61,53V58L46,67Z M63,61V68Q63,70 61,70H48Q44,70 44,74Q44,78 48,78H63Q71,78 71,70V56Z" />
+    </group>
+</vector>

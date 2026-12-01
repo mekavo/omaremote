@@ -1,0 +1,5 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@drawable/ic_brand_background" />
+    <item android:drawable="@drawable/omaremote_emblem" android:width="72dp"
+        android:height="72dp" android:gravity="center" />
+</layer-list>

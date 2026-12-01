@@ -1,0 +1,5 @@
+Native dependency: io.github.webrtc-sdk:android:150.7871.04
+AAR SHA-256: 1872dda4e3bf7d6ea6f7c6e11861332081c57081a1e62fc82fab72415c69c84c
+Upstream license-notice bundle: https://raw.githubusercontent.com/webrtc-sdk/android/f0252bec67ad90432a77dce9af8041e3717c57ed/Licenses/WEBRTC.md
+Notice SHA-256: d1f9382c6878ac024155fd6d44a5977329108bb8b0a01cea40e4a2f1d7de252e
+This upstream bundle covers WebRTC and its bundled third-party components.

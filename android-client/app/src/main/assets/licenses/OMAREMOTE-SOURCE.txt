@@ -1,0 +1,14 @@
+Omaremote
+Project source: https://github.com/mekavo/omaremote
+Project source license: AGPL-3.0-or-later. See OMAREMOTE-AGPL-3.0.txt.
+
+This is an unpublished development review candidate. Any distributed binary
+must be accompanied by its exact corresponding source/build information and
+required third-party notices. The repository URL alone is not proof that its
+current revision matches this binary.
+
+Third-party components retain their upstream licenses. WEBRTC.md and SOURCE.txt
+record the pinned WebRTC notice bundle and provenance. jetbrains_mono_OFL.txt
+covers the bundled font. APACHE-2.0.txt reproduces the license text packaged by
+AndroidX activity artifacts; full dependency/source/NOTICE review remains open
+for this development candidate. This file is not a compliance certification.

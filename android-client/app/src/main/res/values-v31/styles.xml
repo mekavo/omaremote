@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.Omaremote" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@drawable/brand_launch_background</item>
+        <item name="android:windowSplashScreenBackground">#0B1012</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_brand</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">#0B1012</item>
+    </style>
+</resources>

@@ -1,0 +1,422 @@
+[
+  {
+    "group": "androidx.activity",
+    "artifact": "activity",
+    "version": "1.10.0"
+  },
+  {
+    "group": "androidx.activity",
+    "artifact": "activity-compose",
+    "version": "1.10.0"
+  },
+  {
+    "group": "androidx.activity",
+    "artifact": "activity-ktx",
+    "version": "1.10.0"
+  },
+  {
+    "group": "androidx.annotation",
+    "artifact": "annotation",
+    "version": "1.8.1"
+  },
+  {
+    "group": "androidx.annotation",
+    "artifact": "annotation-experimental",
+    "version": "1.4.1"
+  },
+  {
+    "group": "androidx.annotation",
+    "artifact": "annotation-jvm",
+    "version": "1.8.1"
+  },
+  {
+    "group": "androidx.arch.core",
+    "artifact": "core-common",
+    "version": "2.2.0"
+  },
+  {
+    "group": "androidx.arch.core",
+    "artifact": "core-runtime",
+    "version": "2.2.0"
+  },
+  {
+    "group": "androidx.autofill",
+    "artifact": "autofill",
+    "version": "1.0.0"
+  },
+  {
+    "group": "androidx.collection",
+    "artifact": "collection",
+    "version": "1.4.4"
+  },
+  {
+    "group": "androidx.collection",
+    "artifact": "collection-jvm",
+    "version": "1.4.4"
+  },
+  {
+    "group": "androidx.collection",
+    "artifact": "collection-ktx",
+    "version": "1.4.4"
+  },
+  {
+    "group": "androidx.compose",
+    "artifact": "compose-bom",
+    "version": "2024.12.01"
+  },
+  {
+    "group": "androidx.compose.animation",
+    "artifact": "animation",
+    "version": "1.7.6"
+  },
+  {
+    "group": "androidx.compose.animation",
+    "artifact": "animation-android",
+    "version": "1.7.6"
+  },
+  {
+    "group": "androidx.compose.animation",
+    "artifact": "animation-core",
+    "version": "1.7.6"
+  },
+  {
+    "group": "androidx.compose.animation",
+    "artifact": "animation-core-android",
+    "version": "1.7.6"
+  },
+  {
+    "group": "androidx.compose.foundation",
+    "artifact": "foundation",
+    "version": "1.7.6"
+  },
+  {
+    "group": "androidx.compose.foundation",
+    "artifact": "foundation-android",
+    "version": "1.7.6"
+  },
+  {
+    "group": "androidx.compose.foundation",
+    "artifact": "foundation-layout",
+    "version": "1.7.6"
+  },
+  {
+    "group": "androidx.compose.foundation",
+    "artifact": "foundation-layout-android",
+    "version": "1.7.6"
+  },
+  {
+    "group": "androidx.compose.material",
+    "artifact": "material-icons-core",
+    "version": "1.7.6"
+  },
+  {
+    "group": "androidx.compose.material",
+    "artifact": "material-icons-core-android",
+    "version": "1.7.6"
+  },
+  {
+    "group": "androidx.compose.material",
+    "artifact": "material-ripple",
+    "version": "1.7.6"
+  },
+  {
+    "group": "androidx.compose.material",
+    "artifact": "material-ripple-android",
+    "version": "1.7.6"
+  },
+  {
+    "group": "androidx.compose.material3",
+    "artifact": "material3",
+    "version": "1.3.1"
+  },
+  {
+    "group": "androidx.compose.material3",
+    "artifact": "material3-android",
+    "version": "1.3.1"
+  },
+  {
+    "group": "androidx.compose.runtime",
+    "artifact": "runtime",
+    "version": "1.7.6"
+  },
+  {
+    "group": "androidx.compose.runtime",
+    "artifact": "runtime-android",
+    "version": "1.7.6"
+  },
+  {
+    "group": "androidx.compose.runtime",
+    "artifact": "runtime-saveable",
+    "version": "1.7.6"
+  },
+  {
+    "group": "androidx.compose.runtime",
+    "artifact": "runtime-saveable-android",
+    "version": "1.7.6"
+  },
+  {
+    "group": "androidx.compose.ui",
+    "artifact": "ui",
+    "version": "1.7.6"
+  },
+  {
+    "group": "androidx.compose.ui",
+    "artifact": "ui-android",
+    "version": "1.7.6"
+  },
+  {
+    "group": "androidx.compose.ui",
+    "artifact": "ui-geometry",
+    "version": "1.7.6"
+  },
+  {
+    "group": "androidx.compose.ui",
+    "artifact": "ui-geometry-android",
+    "version": "1.7.6"
+  },
+  {
+    "group": "androidx.compose.ui",
+    "artifact": "ui-graphics",
+    "version": "1.7.6"
+  },
+  {
+    "group": "androidx.compose.ui",
+    "artifact": "ui-graphics-android",
+    "version": "1.7.6"
+  },
+  {
+    "group": "androidx.compose.ui",
+    "artifact": "ui-text",
+    "version": "1.7.6"
+  },
+  {
+    "group": "androidx.compose.ui",
+    "artifact": "ui-text-android",
+    "version": "1.7.6"
+  },
+  {
+    "group": "androidx.compose.ui",
+    "artifact": "ui-tooling-preview",
+    "version": "1.7.6"
+  },
+  {
+    "group": "androidx.compose.ui",
+    "artifact": "ui-tooling-preview-android",
+    "version": "1.7.6"
+  },
+  {
+    "group": "androidx.compose.ui",
+    "artifact": "ui-unit",
+    "version": "1.7.6"
+  },
+  {
+    "group": "androidx.compose.ui",
+    "artifact": "ui-unit-android",
+    "version": "1.7.6"
+  },
+  {
+    "group": "androidx.compose.ui",
+    "artifact": "ui-util",
+    "version": "1.7.6"
+  },
+  {
+    "group": "androidx.compose.ui",
+    "artifact": "ui-util-android",
+    "version": "1.7.6"
+  },
+  {
+    "group": "androidx.concurrent",
+    "artifact": "concurrent-futures",
+    "version": "1.1.0"
+  },
+  {
+    "group": "androidx.core",
+    "artifact": "core",
+    "version": "1.13.1"
+  },
+  {
+    "group": "androidx.core",
+    "artifact": "core-ktx",
+    "version": "1.13.1"
+  },
+  {
+    "group": "androidx.customview",
+    "artifact": "customview-poolingcontainer",
+    "version": "1.0.0"
+  },
+  {
+    "group": "androidx.emoji2",
+    "artifact": "emoji2",
+    "version": "1.3.0"
+  },
+  {
+    "group": "androidx.graphics",
+    "artifact": "graphics-path",
+    "version": "1.0.1"
+  },
+  {
+    "group": "androidx.interpolator",
+    "artifact": "interpolator",
+    "version": "1.0.0"
+  },
+  {
+    "group": "androidx.lifecycle",
+    "artifact": "lifecycle-common",
+    "version": "2.8.3"
+  },
+  {
+    "group": "androidx.lifecycle",
+    "artifact": "lifecycle-common-java8",
+    "version": "2.8.3"
+  },
+  {
+    "group": "androidx.lifecycle",
+    "artifact": "lifecycle-common-jvm",
+    "version": "2.8.3"
+  },
+  {
+    "group": "androidx.lifecycle",
+    "artifact": "lifecycle-livedata-core",
+    "version": "2.8.3"
+  },
+  {
+    "group": "androidx.lifecycle",
+    "artifact": "lifecycle-process",
+    "version": "2.8.3"
+  },
+  {
+    "group": "androidx.lifecycle",
+    "artifact": "lifecycle-runtime",
+    "version": "2.8.3"
+  },
+  {
+    "group": "androidx.lifecycle",
+    "artifact": "lifecycle-runtime-android",
+    "version": "2.8.3"
+  },
+  {
+    "group": "androidx.lifecycle",
+    "artifact": "lifecycle-runtime-compose",
+    "version": "2.8.3"
+  },
+  {
+    "group": "androidx.lifecycle",
+    "artifact": "lifecycle-runtime-compose-android",
+    "version": "2.8.3"
+  },
+  {
+    "group": "androidx.lifecycle",
+    "artifact": "lifecycle-runtime-ktx",
+    "version": "2.8.3"
+  },
+  {
+    "group": "androidx.lifecycle",
+    "artifact": "lifecycle-runtime-ktx-android",
+    "version": "2.8.3"
+  },
+  {
+    "group": "androidx.lifecycle",
+    "artifact": "lifecycle-viewmodel",
+    "version": "2.8.3"
+  },
+  {
+    "group": "androidx.lifecycle",
+    "artifact": "lifecycle-viewmodel-android",
+    "version": "2.8.3"
+  },
+  {
+    "group": "androidx.lifecycle",
+    "artifact": "lifecycle-viewmodel-ktx",
+    "version": "2.8.3"
+  },
+  {
+    "group": "androidx.lifecycle",
+    "artifact": "lifecycle-viewmodel-savedstate",
+    "version": "2.8.3"
+  },
+  {
+    "group": "androidx.profileinstaller",
+    "artifact": "profileinstaller",
+    "version": "1.4.0"
+  },
+  {
+    "group": "androidx.savedstate",
+    "artifact": "savedstate",
+    "version": "1.2.1"
+  },
+  {
+    "group": "androidx.savedstate",
+    "artifact": "savedstate-ktx",
+    "version": "1.2.1"
+  },
+  {
+    "group": "androidx.startup",
+    "artifact": "startup-runtime",
+    "version": "1.1.1"
+  },
+  {
+    "group": "androidx.tracing",
+    "artifact": "tracing",
+    "version": "1.0.0"
+  },
+  {
+    "group": "androidx.versionedparcelable",
+    "artifact": "versionedparcelable",
+    "version": "1.1.1"
+  },
+  {
+    "group": "com.google.guava",
+    "artifact": "listenablefuture",
+    "version": "1.0"
+  },
+  {
+    "group": "io.github.webrtc-sdk",
+    "artifact": "android",
+    "version": "150.7871.04"
+  },
+  {
+    "group": "org.jetbrains",
+    "artifact": "annotations",
+    "version": "23.0.0"
+  },
+  {
+    "group": "org.jetbrains.kotlin",
+    "artifact": "kotlin-stdlib",
+    "version": "2.0.21"
+  },
+  {
+    "group": "org.jetbrains.kotlin",
+    "artifact": "kotlin-stdlib-common",
+    "version": "2.0.21"
+  },
+  {
+    "group": "org.jetbrains.kotlin",
+    "artifact": "kotlin-stdlib-jdk7",
+    "version": "1.8.20"
+  },
+  {
+    "group": "org.jetbrains.kotlin",
+    "artifact": "kotlin-stdlib-jdk8",
+    "version": "1.8.20"
+  },
+  {
+    "group": "org.jetbrains.kotlinx",
+    "artifact": "kotlinx-coroutines-android",
+    "version": "1.7.3"
+  },
+  {
+    "group": "org.jetbrains.kotlinx",
+    "artifact": "kotlinx-coroutines-bom",
+    "version": "1.7.3"
+  },
+  {
+    "group": "org.jetbrains.kotlinx",
+    "artifact": "kotlinx-coroutines-core",
+    "version": "1.7.3"
+  },
+  {
+    "group": "org.jetbrains.kotlinx",
+    "artifact": "kotlinx-coroutines-core-jvm",
+    "version": "1.7.3"
+  }
+]

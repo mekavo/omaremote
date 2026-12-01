@@ -1,0 +1,31 @@
+name: Bug report
+description: Report a reproducible connection, input or UI problem.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For vulnerabilities, follow SECURITY.md. Do not post passwords, tokens, private keys, unredacted logs or personal desktop screenshots.
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Omaremote commit/build, Omarchy/Hyprland versions, Android version/device.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction steps
+      description: What did you do, what did you expect, and what happened?
+    validations:
+      required: true
+  - type: textarea
+    id: recovery
+    attributes:
+      label: Connection and recovery state
+      description: Does reconnect work, and is local input/lock state correct? Include safe reason codes from Omaremote Host and time spent in the background.
+  - type: textarea
+    id: context
+    attributes:
+      label: Environment
+      description: LAN or VPN, input mode, lock-on-exit, number of displays, scale and orientation. Omit private addresses and credentials.

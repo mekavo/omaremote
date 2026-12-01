@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "id": "omaremote.host",
+  "name": "Omaremote",
+  "version": "0.1.0",
+  "author": "Omaremote contributors",
+  "license": "AGPL-3.0-or-later",
+  "description": "Remote connection status and safe host controls",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "omarchy-plugin/HostWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Omaremote",
+    "description": "Remote connection status and host controls",
+    "category": "Network",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "refreshIntervalSec": 5
+    },
+    "schema": [
+      {
+        "key": "refreshIntervalSec",
+        "type": "integer",
+        "label": "Refresh interval (seconds)",
+        "min": 3,
+        "max": 60,
+        "step": 1,
+        "defaultValue": 5
+      }
+    ]
+  }
+}

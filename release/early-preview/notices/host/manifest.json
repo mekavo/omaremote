@@ -1,0 +1,437 @@
+{
+  "target": "x86_64-unknown-linux-gnu",
+  "cargo_lock_sha256": "cb783d59b2e645129a9fe50d66be5da884d78a65627961fc6c8d08a0e9c7296c",
+  "files": [
+    {
+      "package": "cc",
+      "version": "1.6.0",
+      "license_expression": "MIT OR Apache-2.0",
+      "source_file": "LICENSE-APACHE",
+      "path": "cc-1.6.0/LICENSE-APACHE.txt",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "package": "cc",
+      "version": "1.6.0",
+      "license_expression": "MIT OR Apache-2.0",
+      "source_file": "LICENSE-MIT",
+      "path": "cc-1.6.0/LICENSE-MIT.txt",
+      "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+    },
+    {
+      "package": "cfg-if",
+      "version": "1.0.5",
+      "license_expression": "MIT OR Apache-2.0",
+      "source_file": "LICENSE-APACHE",
+      "path": "cfg-if-1.0.5/LICENSE-APACHE.txt",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "package": "cfg-if",
+      "version": "1.0.5",
+      "license_expression": "MIT OR Apache-2.0",
+      "source_file": "LICENSE-MIT",
+      "path": "cfg-if-1.0.5/LICENSE-MIT.txt",
+      "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+    },
+    {
+      "package": "find-msvc-tools",
+      "version": "0.1.14",
+      "license_expression": "MIT OR Apache-2.0",
+      "source_file": "LICENSE-APACHE",
+      "path": "find-msvc-tools-0.1.14/LICENSE-APACHE.txt",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "package": "find-msvc-tools",
+      "version": "0.1.14",
+      "license_expression": "MIT OR Apache-2.0",
+      "source_file": "LICENSE-MIT",
+      "path": "find-msvc-tools-0.1.14/LICENSE-MIT.txt",
+      "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+    },
+    {
+      "package": "getrandom",
+      "version": "0.2.17",
+      "license_expression": "MIT OR Apache-2.0",
+      "source_file": "LICENSE-APACHE",
+      "path": "getrandom-0.2.17/LICENSE-APACHE.txt",
+      "sha256": "aaff376532ea30a0cd5330b9502ad4a4c8bf769c539c87ffe78819d188a18ebf"
+    },
+    {
+      "package": "getrandom",
+      "version": "0.2.17",
+      "license_expression": "MIT OR Apache-2.0",
+      "source_file": "LICENSE-MIT",
+      "path": "getrandom-0.2.17/LICENSE-MIT.txt",
+      "sha256": "42fa16951ce7f24b5a467a40e5b449a1d41e662f97ca779864f053f39e097737"
+    },
+    {
+      "package": "itoa",
+      "version": "1.0.18",
+      "license_expression": "MIT OR Apache-2.0",
+      "source_file": "LICENSE-APACHE",
+      "path": "itoa-1.0.18/LICENSE-APACHE.txt",
+      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+    },
+    {
+      "package": "itoa",
+      "version": "1.0.18",
+      "license_expression": "MIT OR Apache-2.0",
+      "source_file": "LICENSE-MIT",
+      "path": "itoa-1.0.18/LICENSE-MIT.txt",
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    {
+      "package": "libc",
+      "version": "0.2.191",
+      "license_expression": "MIT OR Apache-2.0",
+      "source_file": "LICENSE-APACHE",
+      "path": "libc-0.2.191/LICENSE-APACHE.txt",
+      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+    },
+    {
+      "package": "libc",
+      "version": "0.2.191",
+      "license_expression": "MIT OR Apache-2.0",
+      "source_file": "LICENSE-MIT",
+      "path": "libc-0.2.191/LICENSE-MIT.txt",
+      "sha256": "123a331b5dbf04c30097fa43b8f858bc85df671fe776de498d01f3d6b7c1f69e"
+    },
+    {
+      "package": "memchr",
+      "version": "2.8.3",
+      "license_expression": "Unlicense OR MIT",
+      "source_file": "COPYING",
+      "path": "memchr-2.8.3/COPYING.txt",
+      "sha256": "01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f"
+    },
+    {
+      "package": "memchr",
+      "version": "2.8.3",
+      "license_expression": "Unlicense OR MIT",
+      "source_file": "LICENSE-MIT",
+      "path": "memchr-2.8.3/LICENSE-MIT.txt",
+      "sha256": "0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f"
+    },
+    {
+      "package": "memchr",
+      "version": "2.8.3",
+      "license_expression": "Unlicense OR MIT",
+      "source_file": "UNLICENSE",
+      "path": "memchr-2.8.3/UNLICENSE.txt",
+      "sha256": "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c"
+    },
+    {
+      "package": "omaremote-host",
+      "version": "0.4.2",
+      "license_expression": "AGPL-3.0-or-later",
+      "source_file": "LICENSE",
+      "path": "omaremote-host-0.4.2/LICENSE.txt",
+      "sha256": "d8a6cc31abc16b6748c7a21f21611f5a1ec33f67d22ca23d7da1c19b95496bee"
+    },
+    {
+      "package": "once_cell",
+      "version": "1.21.4",
+      "license_expression": "MIT OR Apache-2.0",
+      "source_file": "LICENSE-APACHE",
+      "path": "once_cell-1.21.4/LICENSE-APACHE.txt",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "package": "once_cell",
+      "version": "1.21.4",
+      "license_expression": "MIT OR Apache-2.0",
+      "source_file": "LICENSE-MIT",
+      "path": "once_cell-1.21.4/LICENSE-MIT.txt",
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    {
+      "package": "ring",
+      "version": "0.17.14",
+      "license_expression": "Apache-2.0 AND ISC",
+      "source_file": "LICENSE",
+      "path": "ring-0.17.14/LICENSE.txt",
+      "sha256": "b3d734001a94efff3579978d953391aa7115f877657d25eb54037a43875d078a"
+    },
+    {
+      "package": "ring",
+      "version": "0.17.14",
+      "license_expression": "Apache-2.0 AND ISC",
+      "source_file": "LICENSE-BoringSSL",
+      "path": "ring-0.17.14/LICENSE-BoringSSL.txt",
+      "sha256": "005fc765ddc5115da796cca915baa9557abae13ff35e0a47c47affc56f6c414d"
+    },
+    {
+      "package": "ring",
+      "version": "0.17.14",
+      "license_expression": "Apache-2.0 AND ISC",
+      "source_file": "LICENSE-other-bits",
+      "path": "ring-0.17.14/LICENSE-other-bits.txt",
+      "sha256": "f025ccfb7dfb6bdfedc75ca0f67acc69e6fb4998143d834f7c2f38a29989680f"
+    },
+    {
+      "package": "ring",
+      "version": "0.17.14",
+      "license_expression": "Apache-2.0 AND ISC",
+      "source_file": "third_party/fiat/LICENSE",
+      "path": "ring-0.17.14/third_party/fiat/LICENSE.txt",
+      "sha256": "9eacbcb81be660840c714a560a9d65ba07913db98dd4baf969f78dd499fdd60f"
+    },
+    {
+      "package": "ring",
+      "version": "0.17.14",
+      "license_expression": "Apache-2.0 AND ISC",
+      "source_file": "src/polyfill/once_cell/LICENSE-APACHE",
+      "path": "ring-0.17.14/src/polyfill/once_cell/LICENSE-APACHE.txt",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "package": "ring",
+      "version": "0.17.14",
+      "license_expression": "Apache-2.0 AND ISC",
+      "source_file": "src/polyfill/once_cell/LICENSE-MIT",
+      "path": "ring-0.17.14/src/polyfill/once_cell/LICENSE-MIT.txt",
+      "sha256": "6ee2ed6c77710de911761acd5fc1ad1da00f476beb1a7ef27e78c2d1858deafc"
+    },
+    {
+      "package": "rustls",
+      "version": "0.23.46",
+      "license_expression": "Apache-2.0 OR ISC OR MIT",
+      "source_file": "LICENSE-APACHE",
+      "path": "rustls-0.23.46/LICENSE-APACHE.txt",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "package": "rustls",
+      "version": "0.23.46",
+      "license_expression": "Apache-2.0 OR ISC OR MIT",
+      "source_file": "LICENSE-ISC",
+      "path": "rustls-0.23.46/LICENSE-ISC.txt",
+      "sha256": "7cfafc877eccc46c0e346ccbaa5c51bb6b894d2b818e617d970211e232785ad4"
+    },
+    {
+      "package": "rustls",
+      "version": "0.23.46",
+      "license_expression": "Apache-2.0 OR ISC OR MIT",
+      "source_file": "LICENSE-MIT",
+      "path": "rustls-0.23.46/LICENSE-MIT.txt",
+      "sha256": "709e3175b4212f7b13aa93971c9f62ff8c69ec45ad8c6532a7e0c41d7a7d6f8c"
+    },
+    {
+      "package": "rustls-pki-types",
+      "version": "1.15.1",
+      "license_expression": "MIT OR Apache-2.0",
+      "source_file": "LICENSE-APACHE",
+      "path": "rustls-pki-types-1.15.1/LICENSE-APACHE.txt",
+      "sha256": "45fd05c4865e7c350b98ad7ac50e1b15462d49af4a91e9b0c9dd933dc9a69742"
+    },
+    {
+      "package": "rustls-pki-types",
+      "version": "1.15.1",
+      "license_expression": "MIT OR Apache-2.0",
+      "source_file": "LICENSE-MIT",
+      "path": "rustls-pki-types-1.15.1/LICENSE-MIT.txt",
+      "sha256": "9117d922e667125508dde62b02c1f57ed22f5ad21eb536aa2e2d99e1c796e639"
+    },
+    {
+      "package": "rustls-webpki",
+      "version": "0.103.16",
+      "license_expression": "ISC",
+      "source_file": "LICENSE",
+      "path": "rustls-webpki-0.103.16/LICENSE.txt",
+      "sha256": "5b698ca13897be3afdb7174256fa1574f8c6892b8bea1a66dd6469d3fe27885a"
+    },
+    {
+      "package": "serde_core",
+      "version": "1.0.229",
+      "license_expression": "MIT OR Apache-2.0",
+      "source_file": "LICENSE-APACHE",
+      "path": "serde_core-1.0.229/LICENSE-APACHE.txt",
+      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+    },
+    {
+      "package": "serde_core",
+      "version": "1.0.229",
+      "license_expression": "MIT OR Apache-2.0",
+      "source_file": "LICENSE-MIT",
+      "path": "serde_core-1.0.229/LICENSE-MIT.txt",
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    {
+      "package": "serde_json",
+      "version": "1.0.154",
+      "license_expression": "MIT OR Apache-2.0",
+      "source_file": "LICENSE-APACHE",
+      "path": "serde_json-1.0.154/LICENSE-APACHE.txt",
+      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+    },
+    {
+      "package": "serde_json",
+      "version": "1.0.154",
+      "license_expression": "MIT OR Apache-2.0",
+      "source_file": "LICENSE-MIT",
+      "path": "serde_json-1.0.154/LICENSE-MIT.txt",
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    {
+      "package": "shlex",
+      "version": "2.0.1",
+      "license_expression": "MIT OR Apache-2.0",
+      "source_file": "LICENSE-APACHE",
+      "path": "shlex-2.0.1/LICENSE-APACHE.txt",
+      "sha256": "553fffcd9b1cb158bc3e9edc35da85ca5c3b3d7d2e61c883ebcfa8a65814b583"
+    },
+    {
+      "package": "shlex",
+      "version": "2.0.1",
+      "license_expression": "MIT OR Apache-2.0",
+      "source_file": "LICENSE-MIT",
+      "path": "shlex-2.0.1/LICENSE-MIT.txt",
+      "sha256": "4455bf75a91154108304cb283e0fea9948c14f13e20d60887cf2552449dea3b1"
+    },
+    {
+      "package": "subtle",
+      "version": "2.6.1",
+      "license_expression": "BSD-3-Clause",
+      "source_file": "LICENSE",
+      "path": "subtle-2.6.1/LICENSE.txt",
+      "sha256": "d1fc1bc0d155df60b2e7705b6b2ae02a05c96f948e1cec6e2fb86360b09f346b"
+    },
+    {
+      "package": "untrusted",
+      "version": "0.9.0",
+      "license_expression": "ISC",
+      "source_file": "LICENSE.txt",
+      "path": "untrusted-0.9.0/LICENSE.txt.txt",
+      "sha256": "7abd9b6960dcf7d4d0a48606a5b71bfe37d472db68d70637f3a58a56785f1621"
+    },
+    {
+      "package": "zeroize",
+      "version": "1.9.1",
+      "license_expression": "Apache-2.0 OR MIT",
+      "source_file": "LICENSE-APACHE",
+      "path": "zeroize-1.9.1/LICENSE-APACHE.txt",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+      "package": "zeroize",
+      "version": "1.9.1",
+      "license_expression": "Apache-2.0 OR MIT",
+      "source_file": "LICENSE-MIT",
+      "path": "zeroize-1.9.1/LICENSE-MIT.txt",
+      "sha256": "8c7516d4b27b1e495be5e38b612298b63de48d05f49cdac94f70f3cd70f8864b"
+    },
+    {
+      "package": "zmij",
+      "version": "1.0.23",
+      "license_expression": "MIT",
+      "source_file": "LICENSE-MIT",
+      "path": "zmij-1.0.23/LICENSE-MIT.txt",
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    }
+  ],
+  "status": "private review; not redistribution approval",
+  "packages": [
+    {
+      "name": "cc",
+      "version": "1.6.0",
+      "license": "MIT OR Apache-2.0"
+    },
+    {
+      "name": "cfg-if",
+      "version": "1.0.5",
+      "license": "MIT OR Apache-2.0"
+    },
+    {
+      "name": "find-msvc-tools",
+      "version": "0.1.14",
+      "license": "MIT OR Apache-2.0"
+    },
+    {
+      "name": "getrandom",
+      "version": "0.2.17",
+      "license": "MIT OR Apache-2.0"
+    },
+    {
+      "name": "itoa",
+      "version": "1.0.18",
+      "license": "MIT OR Apache-2.0"
+    },
+    {
+      "name": "libc",
+      "version": "0.2.191",
+      "license": "MIT OR Apache-2.0"
+    },
+    {
+      "name": "memchr",
+      "version": "2.8.3",
+      "license": "Unlicense OR MIT"
+    },
+    {
+      "name": "omaremote-host",
+      "version": "0.4.2",
+      "license": "AGPL-3.0-or-later"
+    },
+    {
+      "name": "once_cell",
+      "version": "1.21.4",
+      "license": "MIT OR Apache-2.0"
+    },
+    {
+      "name": "ring",
+      "version": "0.17.14",
+      "license": "Apache-2.0 AND ISC"
+    },
+    {
+      "name": "rustls",
+      "version": "0.23.46",
+      "license": "Apache-2.0 OR ISC OR MIT"
+    },
+    {
+      "name": "rustls-pki-types",
+      "version": "1.15.1",
+      "license": "MIT OR Apache-2.0"
+    },
+    {
+      "name": "rustls-webpki",
+      "version": "0.103.16",
+      "license": "ISC"
+    },
+    {
+      "name": "serde_core",
+      "version": "1.0.229",
+      "license": "MIT OR Apache-2.0"
+    },
+    {
+      "name": "serde_json",
+      "version": "1.0.154",
+      "license": "MIT OR Apache-2.0"
+    },
+    {
+      "name": "shlex",
+      "version": "2.0.1",
+      "license": "MIT OR Apache-2.0"
+    },
+    {
+      "name": "subtle",
+      "version": "2.6.1",
+      "license": "BSD-3-Clause"
+    },
+    {
+      "name": "untrusted",
+      "version": "0.9.0",
+      "license": "ISC"
+    },
+    {
+      "name": "zeroize",
+      "version": "1.9.1",
+      "license": "Apache-2.0 OR MIT"
+    },
+    {
+      "name": "zmij",
+      "version": "1.0.23",
+      "license": "MIT"
+    }
+  ]
+}

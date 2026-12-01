@@ -1,0 +1,40 @@
+target/
+.gradle/
+.kotlin/
+.toolchain/
+__pycache__/
+*.pyc
+build/
+local.properties
+*.iml
+.idea/
+captures/
+*.keystore
+*.jks
+
+# Local credentials, host identities, and exported user backups.
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+*.orb
+*.hrb
+devices.json
+credential.token
+active-session
+host.lock
+session-recovery.json
+
+# Packaged builds and local diagnostics.
+*.apk
+*.aab
+*.log
+
+# Local build coordination and per-session display recovery state.
+.omaremote-build.lock
+display-recovery.json
+take-control-bind.json
+shade.json

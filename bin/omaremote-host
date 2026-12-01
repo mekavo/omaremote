@@ -1,0 +1,220 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+unit_dir="$HOME/.config/systemd/user"
+unit_file="$unit_dir/omaremote-host.service"
+auth_unit_file="$unit_dir/omaremote-auth.service"
+binary="$HOME/.local/lib/omaremote/omaremote-host"
+owner_script="$HOME/.local/lib/omaremote/omaremote-owner.py"
+owner_launcher="$HOME/.local/bin/omaremote"
+desktop_file="$HOME/.local/share/applications/omaremote-host.desktop"
+owner_icon="$HOME/.local/share/icons/hicolor/256x256/apps/omaremote-host.png"
+
+# Quote systemd Exec arguments, including its own % and $ expansion rules.
+systemd_argument() {
+    local value=$1
+    value=${value//\\/\\\\}
+    value=${value//\"/\\\"}
+    value=${value//%/%%}
+    value=${value//\$/\$\$}
+    printf '"%s"' "$value"
+}
+
+usage() {
+    printf 'usage: %s {install|install-prebuilt|uninstall|status|owner}\n' "$(basename "$0")"
+}
+
+install_host() {
+    local mode=$1
+    # systemd forbids expansion/special characters in the executable path even
+    # when arguments are quoted. Spaces are supported; reject ambiguous homes.
+    case "$binary" in
+        *'$'*|*'%'*|*'"'*|*'\'*|*$'\n'*|*$'\r'*)
+            printf 'Unsupported characters in installation path\n' >&2; exit 1 ;;
+    esac
+    [[ $binary == /* ]] || { printf 'Installation path must be absolute\n' >&2; exit 1; }
+    if [[ $mode == install-prebuilt ]]; then
+        (cd -- "$repo_dir" && sha256sum --strict --check SHA256SUMS)
+        [[ -x "$repo_dir/linux-server/target/release/omaremote-host" ]]
+    else
+        command -v cargo >/dev/null 2>&1 || { printf 'cargo is required\n' >&2; exit 1; }
+    fi
+    python3 -c 'import gi; gi.require_version("Gtk", "3.0"); from gi.repository import Gtk' 2>/dev/null || {
+        printf 'Desktop controls require Python 3, python-gobject and GTK 3\n' >&2; exit 1
+    }
+    if [[ $mode == install ]]; then
+        cargo build --release --manifest-path "$repo_dir/linux-server/Cargo.toml"
+    fi
+    mkdir -p "$(dirname -- "$binary")"
+    install -m 0755 "$repo_dir/linux-server/target/release/omaremote-host" "$binary.new"
+    mv -f -- "$binary.new" "$binary"
+    # A distribution wf-recorder is preferred. An independently signature-
+    # verified local extraction may be supplied without changing OS packages.
+    local recorder="$repo_dir/.toolchain/wf-recorder/usr/bin/wf-recorder"
+    if command -v wf-recorder >/dev/null 2>&1; then
+        recorder=$(command -v wf-recorder)
+    fi
+    if [[ -x $recorder ]]; then
+        install -m 0755 "$recorder" "$(dirname -- "$binary")/wf-recorder.new"
+        mv -f -- "$(dirname -- "$binary")/wf-recorder.new" "$(dirname -- "$binary")/wf-recorder"
+    else
+        printf 'wf-recorder unavailable: using slower compatibility capture. Install wf-recorder for interactive capture.\n' >&2
+    fi
+    local identity_dir="$HOME/.config/omaremote"
+    local tls_cert="$identity_dir/host-cert.pem"
+    local tls_key="$identity_dir/host-key.pem"
+    mkdir -p "$identity_dir"
+    if [[ -L $tls_cert || -L $tls_key ]]; then
+        printf 'Refusing symlink TLS identity files\n' >&2; exit 1
+    fi
+    if [[ ! -e $tls_cert && ! -e $tls_key ]]; then
+        command -v openssl >/dev/null 2>&1 || { printf 'openssl is required\n' >&2; exit 1; }
+        (umask 077; openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 -subj /CN=omaremote.local -addext subjectAltName=DNS:omaremote.local -keyout "$tls_key" -out "$tls_cert")
+    fi
+    [[ -s $tls_cert && -s $tls_key ]] || { printf 'Incomplete TLS identity; restore its certificate/key pair\n' >&2; exit 1; }
+    # PrivateTmp in a user unit creates a single-UID user namespace, hiding
+    # root-owned ancestors as nobody and breaking ownership verification.
+    # Keep helper temporary files private without changing UID visibility.
+    local temp_dir="$identity_dir/tmp"
+    [[ ! -L $temp_dir ]] || { printf 'Refusing symlink temporary directory\n' >&2; exit 1; }
+    if [[ ! -e $temp_dir ]]; then mkdir -m 0700 -- "$temp_dir"; fi
+    [[ -d $temp_dir && $(stat -c %u -- "$temp_dir") == "$(id -u)" && $(stat -c %a -- "$temp_dir") == 700 ]] || {
+        printf 'Temporary directory must be owned by this user with mode 0700\n' >&2; exit 1
+    }
+    mkdir -p "$unit_dir"
+    local executable_arg session_arg display_arg cert_arg key_arg temp_environment shade_enabled shade_visual
+    shade_enabled=${OMAREMOTE_SHADE_ENABLED:-0}
+    case "$shade_enabled" in
+        0|1) ;;
+        *) printf 'OMAREMOTE_SHADE_ENABLED must be 0 or 1\n' >&2; return 1 ;;
+    esac
+    shade_visual=${OMAREMOTE_SHADE_VISUAL:-1}
+    case "$shade_visual" in
+        0|1) ;;
+        *) printf 'OMAREMOTE_SHADE_VISUAL must be 0 or 1\n' >&2; return 1 ;;
+    esac
+    executable_arg=$(systemd_argument "$binary")
+    session_arg=$(systemd_argument "$(dirname -- "$binary")/omaremote-session.py")
+    display_arg=$(systemd_argument "$(dirname -- "$binary")/desktop/display_worker.py")
+    cert_arg=$(systemd_argument "$tls_cert")
+    key_arg=$(systemd_argument "$tls_key")
+    temp_environment=$(systemd_argument "TMPDIR=$temp_dir")
+    cat >"$unit_file" <<EOF
+[Unit]
+Description=Omaremote Hyprland remote desktop host
+After=graphical-session.target omaremote-auth.service
+Requires=omaremote-auth.service
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 $session_arg $executable_arg --bind 0.0.0.0:47991 --tls-cert $cert_arg --tls-key $key_arg --display-helper $display_arg
+ExecStopPost=/usr/bin/python3 $session_arg $executable_arg --recover-lock
+Restart=on-failure
+RestartPreventExitStatus=78
+RestartSec=2
+NoNewPrivileges=yes
+LimitCORE=0
+UMask=0077
+Environment=$temp_environment
+Environment=OMAREMOTE_SHADE_ENABLED=$shade_enabled
+Environment=OMAREMOTE_SHADE_VISUAL=$shade_visual
+
+[Install]
+WantedBy=default.target
+EOF
+    cat >"$auth_unit_file" <<EOF
+[Unit]
+Description=Omaremote private Linux account authentication
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=$executable_arg --auth-broker
+Restart=on-failure
+RestartSec=2
+# PAM's system unix_chkpwd helper needs its existing setuid capability.
+# This same-user broker has only a private Unix socket, no network listener.
+NoNewPrivileges=no
+UMask=0077
+LimitCORE=0
+TimeoutStopSec=10
+Environment=$temp_environment
+
+[Install]
+WantedBy=default.target
+EOF
+    install -m 0755 "$repo_dir/tools/omaremote-owner.py" "$owner_script"
+    install -m 0644 "$repo_dir/tools/omaremote-session.py" "$(dirname -- "$binary")/omaremote-session.py.new"
+    mv -f -- "$(dirname -- "$binary")/omaremote-session.py.new" "$(dirname -- "$binary")/omaremote-session.py"
+    install -m 0755 "$repo_dir/tools/omaremote-lock-adapter.py" "$(dirname -- "$binary")/omaremote-lock-adapter.py"
+    install -m 0644 "$repo_dir/linux-server/media/omaremote-media.py" "$(dirname -- "$binary")/omaremote-media.py.new"
+    mv -f -- "$(dirname -- "$binary")/omaremote-media.py.new" "$(dirname -- "$binary")/omaremote-media.py"
+    mkdir -p "$(dirname -- "$binary")/omarchy-lock"
+    install -m 0644 "$repo_dir/linux-server/omarchy-lock/RemoteUnlock.qml" "$(dirname -- "$binary")/omarchy-lock/RemoteUnlock.qml"
+    mkdir -p "$(dirname -- "$binary")/desktop"
+    local display_component
+    for display_component in managed_display.py omarchy_workspaces.py omarchy_workspace_policy.py display_worker.py session_shade.py take_control.py SessionShade.qml; do
+        install -m 0644 "$repo_dir/linux-server/desktop/$display_component" "$(dirname -- "$binary")/desktop/$display_component.new"
+        mv -f -- "$(dirname -- "$binary")/desktop/$display_component.new" "$(dirname -- "$binary")/desktop/$display_component"
+    done
+    install -m 0644 "$repo_dir/android-client/app/src/main/res/drawable-nodpi/omaremote_emblem.png" "$(dirname -- "$binary")/desktop/omaremote-emblem.png"
+    mkdir -p "$(dirname -- "$owner_launcher")" "$(dirname -- "$desktop_file")" "$(dirname -- "$owner_icon")"
+    printf '#!/usr/bin/env bash\nexec python3 %q "$@"\n' "$owner_script" > "$owner_launcher"
+    chmod 0755 "$owner_launcher"
+    install -m 0644 "$repo_dir/android-client/app/src/main/res/drawable-nodpi/omaremote_emblem.png" "$owner_icon"
+    cat >"$desktop_file" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Omaremote Host
+Comment=Pair remote devices and manage desktop access
+Exec="$owner_launcher"
+Icon=omaremote-host
+Terminal=false
+Categories=Network;RemoteAccess;
+StartupNotify=true
+EOF
+    # Publish every required helper before exposing the listener. In particular,
+    # first installs must not accept a session before the media worker exists.
+    systemctl --user daemon-reload
+    systemctl --user enable omaremote-auth.service omaremote-host.service
+    systemctl --user restart omaremote-auth.service
+    systemctl --user restart omaremote-host.service
+    printf 'Installed and started omaremote-host.service\n'
+    printf 'Open Omaremote Host to view addresses and device access. Connect with your Linux username/password.\n'
+}
+
+uninstall_host() {
+    if [[ -f "$HOME/.config/omarchy/plugins/omaremote.lock/manifest.json" ]]; then
+        python3 "$(dirname -- "$binary")/omaremote-lock-adapter.py" --remove
+    fi
+    systemctl --user disable --now omaremote-host.service
+    systemctl --user disable --now omaremote-auth.service
+    rm -f -- "$unit_file" "$auth_unit_file"
+    rm -f -- "$binary"
+    rm -f -- "$(dirname -- "$binary")/wf-recorder"
+    rm -f -- "$(dirname -- "$binary")/omaremote-media.py"
+    rm -f -- "$(dirname -- "$binary")/omaremote-session.py"
+    rm -f -- "$(dirname -- "$binary")/desktop/managed_display.py" "$(dirname -- "$binary")/desktop/omarchy_workspaces.py" "$(dirname -- "$binary")/desktop/omarchy_workspace_policy.py" "$(dirname -- "$binary")/desktop/display_worker.py"
+    rm -f -- "$(dirname -- "$binary")/desktop/session_shade.py" "$(dirname -- "$binary")/desktop/take_control.py" "$(dirname -- "$binary")/desktop/SessionShade.qml" "$(dirname -- "$binary")/desktop/omaremote-emblem.png"
+    rmdir -- "$(dirname -- "$binary")/desktop" 2>/dev/null || true
+    rm -f -- "$(dirname -- "$binary")/omaremote-lock-adapter.py" "$(dirname -- "$binary")/omarchy-lock/RemoteUnlock.qml"
+    rmdir -- "$(dirname -- "$binary")/omarchy-lock" 2>/dev/null || true
+    rm -f -- "$owner_script" "$owner_launcher" "$desktop_file" "$owner_icon"
+    systemctl --user daemon-reload
+    printf 'Removed omaremote-host.service\n'
+}
+
+status_host() {
+    systemctl --user status omaremote-host.service --no-pager
+}
+
+case ${1:-} in
+    install|install-prebuilt) install_host "$1" ;;
+    uninstall) uninstall_host ;;
+    status) status_host ;;
+    owner) exec python3 "$repo_dir/tools/omaremote-owner.py" ;;
+    *) usage; exit 64 ;;
+esac
