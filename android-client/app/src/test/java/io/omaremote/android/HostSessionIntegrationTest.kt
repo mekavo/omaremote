@@ -144,12 +144,15 @@ class HostSessionIntegrationTest {
             val beforeRelativeDrag = events.readText().length
             assertEquals(204, post("/input", """{"type":"pointer-buttons","buttons":1}"""))
             assertEquals(204, post("/input", """{"type":"move","dx":17,"dy":-9}"""))
+            assertEquals(204, post("/input", """{"type":"move","dx":23,"dy":11}"""))
             assertEquals(204, post("/input", """{"type":"pointer-buttons","buttons":0}"""))
             val relativeDrag = events.readText().substring(beforeRelativeDrag)
             val press = relativeDrag.indexOf("0x40")
             val move = relativeDrag.indexOf("""["mousemove", "--", "17", "-9"]""")
             val release = relativeDrag.indexOf("0x80")
-            assertTrue("Relative drag must press, move, and release in order", press >= 0 && move > press && release > move)
+            val nextMove = relativeDrag.indexOf("""["mousemove", "--", "23", "11"]""")
+            assertTrue("Relative drag must press, move, and release in order",
+                press >= 0 && move > press && nextMove > move && release > nextMove)
             assertFalse("Relative drag must not warp the host cursor", relativeDrag.contains("hyprctl"))
             assertEquals(204, post("/input", """{"type":"pointer","x":10,"y":20,"buttons":1}"""))
             assertEquals(204, post("/input", """{"type":"pointer","x":20,"y":30,"buttons":1}"""))

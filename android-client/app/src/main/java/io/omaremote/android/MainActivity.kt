@@ -1237,7 +1237,8 @@ private fun SessionScreen(
     val zoomState = remember(server?.id, viewportSession) { viewportSession?.zoomState ?: mutableStateOf(ZoomTransform.reset()) }
     var zoom by zoomState
     val desktopCursor = realtime?.frameCursor
-    val relativeDrag = server?.let { DesktopStream.supportsRelativeDrag(it.address, token) } == true
+    val relativeDrag = realtime?.relativeDragSupported == true ||
+        server?.let { DesktopStream.supportsRelativeDrag(it.address, token) } == true
     val trackpadDrag = desktopCursor != null || relativeDrag
     val hostCursor = realtime?.cursorPosition
     val hostCursorRevision = realtime?.cursorRevision
@@ -1472,7 +1473,7 @@ private fun SessionScreen(
                         if (previousButtons != 0) releasePointerButtons(server.address, token, activeBinding)
                     }
                 }
-                .pointerInput(server?.id, activeBinding, inputMode, remoteWidth, remoteHeight, frameSize, desktopCursor, trackpadDrag, inputReady, showPanel, showSessionModal, softwareKeyboard, trackpadPreferences) {
+                .pointerInput(server?.id, activeBinding, inputMode, remoteWidth, remoteHeight, frameSize, desktopCursor, relativeDrag, inputReady, showPanel, showSessionModal, softwareKeyboard, trackpadPreferences) {
                     if (!inputReady || showPanel || showSessionModal || server == null || activeBinding == null) return@pointerInput
                     val trackpad = inputMode == "Trackpad"
                     val viewport = size
@@ -1488,7 +1489,7 @@ private fun SessionScreen(
                             is RemoteTouch.Hold -> {
                                 focusRemoteInput()
                                 val position = desktopCursor?.position()
-                                if (position == null) {
+                                if (relativeDrag || position == null) {
                                     postJson(server.address, token, "/input",
                                         "{\"type\":\"pointer-buttons\",\"buttons\":${action.buttons}}", activeBinding,
                                         onComplete = { recoverFailedPointerTransition(server.address, token, activeBinding, it) })
@@ -1513,7 +1514,7 @@ private fun SessionScreen(
                                     } else sendTap(server.address, token, x, y)
                                 }
                             }
-                            is RemoteTouch.Move -> if(desktopCursor!=null) {
+                            is RemoteTouch.Move -> if (desktopCursor != null && !(relativeDrag && action.buttons != 0)) {
                                 val factor=minOf(viewport.width.toFloat()/remoteWidth,viewport.height.toFloat()/remoteHeight)
                                 val current = zoomState.value.clamped(viewport, renderedContentSize(viewport.width, viewport.height))
                                 val (x,y)=desktopCursor.move(action.dx,action.dy,factor * current.scale)

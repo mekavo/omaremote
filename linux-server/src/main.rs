@@ -2872,7 +2872,7 @@ fn health_json() -> String {
     let host = HostInfo::local();
     serde_json::json!({"protocol":2,"name":host.name,"version":host.version,"platform":host.platform,
         "session":host.session,"capture":host.capture,"registration":host.registration,
-        "capabilities":{"startup_ticket_v1":startup_tickets_supported(),"adaptive_layout":display::enabled(),"adaptive_layout_policy":if display::enabled(){display::POLICY_VERSION}else{0},"cursor_tracking_v1":true,"browser_focus_v1":browser::available(),"browser_new_window_v1":browser::available(),"video_quality_profiles":["balanced","text_clarity","save_data"],"host_info":true,"private_console":false,"experimental_private_console_lab":private_control::enabled(),"disconnect_lock_policy":!private_control::enabled()}}).to_string()
+        "capabilities":{"startup_ticket_v1":startup_tickets_supported(),"adaptive_layout":display::enabled(),"adaptive_layout_policy":if display::enabled(){display::POLICY_VERSION}else{0},"cursor_tracking_v1":true,"relative_drag_v1":!private_control::enabled() && !display::enabled(),"browser_focus_v1":browser::available(),"browser_new_window_v1":browser::available(),"video_quality_profiles":["balanced","text_clarity","save_data"],"host_info":true,"private_console":false,"experimental_private_console_lab":private_control::enabled(),"disconnect_lock_policy":!private_control::enabled()}}).to_string()
 }
 
 fn bounded_host_text(value: &str) -> Option<String> {

@@ -49,6 +49,7 @@ internal class RealtimeDesktop(
     @Volatile var layoutAcknowledgedAtMillis = 0L; private set
     @Volatile var browserWindowSupported = false; private set
     @Volatile var cursorTrackingSupported = false; private set
+    @Volatile var relativeDragSupported = false; private set
     var cursorPosition by mutableStateOf<Pair<Int,Int>?>(null); private set
     var cursorRevision by mutableStateOf(0L); private set
     private fun publishCursor(point:Pair<Int,Int>) {cursorPosition=point;cursorRevision++}
@@ -129,6 +130,7 @@ internal class RealtimeDesktop(
                 exitPolicySupported=capabilities?.opt("disconnect_lock_policy")==true
                 browserWindowSupported=capabilities?.opt("browser_new_window_v1")==true
                 cursorTrackingSupported=capabilities?.opt("cursor_tracking_v1")==true
+                relativeDragSupported = capabilities?.opt("relative_drag_v1") == true
             } finally {health.disconnect()}
             healthMillis=android.os.SystemClock.elapsedRealtime()-startedAtMillis.get()
             if(closed.get() || !isCurrent())return
