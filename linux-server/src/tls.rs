@@ -27,12 +27,12 @@ pub fn load(cert: &Path, key: &Path) -> io::Result<Arc<ServerConfig>> {
     state_paths::validate_parent_chain(key)?;
     let cert_file = fs::OpenOptions::new()
         .read(true)
-        .custom_flags(0o400000)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
         .open(cert)?;
     state_paths::validate_public_file(&cert_file, "invalid TLS certificate file")?;
     let file = fs::OpenOptions::new()
         .read(true)
-        .custom_flags(0o400000)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
         .open(key)?;
     state_paths::validate_private_file(&file, true, "TLS key must be owner-only 0600")?;
     let key = PrivateKeyDer::from_pem_reader(file)
@@ -98,6 +98,15 @@ mod tests {
             .unwrap()
             .status
             .success());
+        let fifo = dir.join("fifo.pem");
+        assert!(Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success());
+        assert!(load(&fifo, &key).is_err());
+        assert!(load(&cert, &fifo).is_err());
+        fs::remove_file(fifo).unwrap();
         let server_config = load(&cert, &key).unwrap();
         for trusted in [true, false] {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();

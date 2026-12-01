@@ -26,7 +26,11 @@ internal fun readBoundedBackup(input: InputStream, checkCancelled: () -> Unit = 
     return output.toByteArray()
 }
 
+internal class BackupSizeException(message: String) : IllegalArgumentException(message)
+
 internal object BackupArchive {
+    private const val MAX_FIELD_BYTES = 65_536
+    private const val MAX_PLAINTEXT_BYTES = MAX_BACKUP_BYTES - 128
     private val marker = "OMAREMOTE-BACKUP-4\n".toByteArray(Charsets.UTF_8)
     private val version3 = "OMAREMOTE-BACKUP-3\n".toByteArray(Charsets.UTF_8)
     private val version2 = "OMAREMOTE-BACKUP-2\n".toByteArray(Charsets.UTF_8)
@@ -39,13 +43,13 @@ internal object BackupArchive {
     }
     private fun DataOutputStream.field(value: String) {
         val bytes = value.toByteArray(Charsets.UTF_8)
-        require(bytes.size <= 65536)
-        require(size() + 4 + bytes.size <= MAX_BACKUP_BYTES - 128)
+        require(bytes.size <= MAX_FIELD_BYTES)
+        require(size() + 4 + bytes.size <= MAX_PLAINTEXT_BYTES)
         writeInt(bytes.size); write(bytes)
     }
     private fun DataInputStream.field(): String {
         val size = readInt()
-        require(size in 0..65536 && size <= available())
+        require(size in 0..MAX_FIELD_BYTES && size <= available())
         val bytes = ByteArray(size); readFully(bytes)
         return Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
     }
@@ -60,9 +64,37 @@ internal object BackupArchive {
         require(servers.all { it.deviceToken.isEmpty() || validDeviceToken(it.deviceToken) })
         servers.filter { it.fingerprint.isNotEmpty() }.forEach { normalizedFingerprint(it.fingerprint) }
     }
+    fun validateExportSize(servers: List<ServerProfile>, credentials: List<CredentialProfile>) {
+        // Two record counts, one favorite flag per host, and length-prefixed UTF-8 fields.
+        var size = 8 + servers.size
+        fun field(label: String, value: String) {
+            val bytes = value.toByteArray(Charsets.UTF_8).size
+            if (bytes > MAX_FIELD_BYTES) throw BackupSizeException("$label is too long for a backup.")
+            size += 4 + bytes
+            if (size > MAX_PLAINTEXT_BYTES) throw BackupSizeException("The connection library is too large for a backup.")
+        }
+        credentials.forEachIndexed { index, profile ->
+            val label = "Credential ${index + 1}"
+            field("$label ID", profile.id)
+            field("$label name", profile.name)
+            field("$label secret", profile.secret)
+            field("$label username", profile.username)
+        }
+        servers.forEachIndexed { index, profile ->
+            val label = "Host ${index + 1}"
+            field("$label ID", profile.id)
+            field("$label name", profile.name)
+            field("$label address", profile.address)
+            field("$label credential ID", profile.credentialId)
+            field("$label group", profile.group)
+            field("$label fingerprint", profile.fingerprint)
+            field("$label device token", profile.deviceToken)
+        }
+    }
     fun encode(servers: List<ServerProfile>, credentials: List<CredentialProfile>, password: String): ByteArray {
         require(password.length >= 8)
         validate(servers, credentials)
+        validateExportSize(servers, credentials)
         val plain = ByteArrayOutputStream()
         DataOutputStream(plain).use { out ->
             out.writeInt(credentials.size)
@@ -70,7 +102,7 @@ internal object BackupArchive {
             out.writeInt(servers.size)
             servers.forEach { out.field(it.id); out.field(it.name); out.field(it.address); out.field(it.credentialId); out.writeBoolean(it.favorite); out.field(it.group); out.field(it.fingerprint);out.field(it.deviceToken) }
         }
-        require(plain.size() <= MAX_BACKUP_BYTES - 128)
+        require(plain.size() <= MAX_PLAINTEXT_BYTES)
         val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
         val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")

@@ -113,16 +113,22 @@ def execute(request, base, probe=None, backend_factory=Hyprland,
     # Cosmetic only: shade errors must never block or alter the guarded
     # display transaction. The managed-display journal remains authoritative.
     shade = shade_factory(base)
-    # A closed desktop with no display intent requires no context recovery.
-    # lstat detects even dangling symlinks; never treat tampering as absence.
+    # With no display intent, cosmetic cleanup needs no compositor context.
+    # Use the configure worker's lock before deciding that cleanup is complete.
     if request['op'] == 'recover':
-        try: (directory / ManagedDisplay.JOURNAL).lstat()
-        except FileNotFoundError:
-            try: shade.remove()
-            except Exception: pass
-            if not (directory / 'take-control-bind.json').exists():
-                guard.clear_auto_latch()
-                return {'ok': True}
+        directory_fd, lock_fd = ManagedDisplay.acquire_state_lock(directory)
+        try:
+            try:
+                os.stat(ManagedDisplay.JOURNAL, dir_fd=directory_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                try: shade.remove()
+                except Exception: pass
+                if not (directory / 'take-control-bind.json').exists():
+                    guard.clear_auto_latch()
+                    return {'ok': True}
+        finally:
+            os.close(lock_fd)
+            os.close(directory_fd)
     identity, session_environment = verified_context(probe if probe is not None else resolver(), with_environment=True)
     try:
         shade.set_session_environment(session_environment)

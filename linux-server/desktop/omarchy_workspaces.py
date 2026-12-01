@@ -202,21 +202,33 @@ def _eval_ok(backend, code):
         raise WorkspaceCompatibilityError('omarchy_workspace_eval_failed:' + str(reply)[:64])
 
 
-def _atomic_move(backend, workspace_id, target_monitor):
-    """Focus the exact workspace and invoke stock adoption in one batch."""
-    call = getattr(backend, 'call', None)
-    if not callable(call):
-        raise WorkspaceCompatibilityError('omarchy_workspace_eval_unavailable')
-    request = ('eval return hl.dispatch(hl.dsp.focus({ workspace = ' +
-               json.dumps(str(workspace_id)) + ' })); eval return o.workspaces.move_to_monitor(' +
-               json.dumps(target_monitor) + ')()')
-    try:
-        reply = call('--batch', request)
-    except Exception as error:
-        raise WorkspaceCompatibilityError('omarchy_workspace_eval_failed') from error
-    replies = reply.strip().split('\n\n\n') if isinstance(reply, str) else []
-    if len(replies) != 2 or any(item.strip() != 'ok' for item in replies):
-        raise WorkspaceCompatibilityError('omarchy_workspace_eval_failed')
+def _lua_string(value):
+    # Lua uses three-digit decimal byte escapes, not JSON Unicode escapes.
+    return '"' + ''.join(chr(byte) if 32 <= byte < 127 and byte not in (34, 92)
+                         else f'\\{byte:03d}' for byte in value.encode('utf-8')) + '"'
+
+
+def _atomic_move(backend, workspace_id, target_monitor, expected_name, source_monitor):
+    """Move only the intended workspace, after the compositor confirms focus."""
+    if type(workspace_id) is not int or not 1 <= workspace_id <= 2147483647:
+        raise WorkspaceCompatibilityError('omarchy_workspace_id_invalid')
+    selector = _lua_string(str(workspace_id))
+    source = _lua_string(_validate_monitor(source_monitor))
+    target = _lua_string(_validate_monitor(target_monitor))
+    name = _lua_string(expected_name)
+    code = (
+        'return (function() local w=hl.get_workspace(' + selector + '); '
+        'if not w or not w.monitor or w.monitor.name~=' + source +
+        ' or w.name~=' + name + ' or not hl.get_monitor(' + target + ') then return false end; '
+        'if hl.dispatch(hl.dsp.focus({workspace=' + selector + '}))==false then return false end; '
+        'local active=hl.get_active_workspace(); '
+        'if not active or active.id~=' + str(workspace_id) +
+        ' or not active.monitor or active.monitor.name~=' + source +
+        ' or active.name~=' + name + ' then return false end; '
+        'return o.workspaces.move_to_monitor(' + target + ')() ~= false end)()'
+    )
+    if not _repl_bool(backend, code):
+        raise WorkspaceCompatibilityError('omarchy_workspace_focus_unconfirmed')
 
 
 def _change_id(backend, old_id, new_id):
@@ -305,7 +317,7 @@ def adopt_bank(backend, plan, target_monitor, journal):
         journal({'kind': 'adopt', **mapping})
         if crash_point == 'adopt-event':
             os.kill(os.getpid(), 9)
-        _atomic_move(backend, origin_id, target_monitor)
+        _atomic_move(backend, origin_id, target_monitor, mapping['name'], mapping['monitor'])
         if crash_point == 'after-move':
             os.kill(os.getpid(), 9)
         moved = next((item for item in _workspace_snapshot(backend)
@@ -377,7 +389,7 @@ def _restore_clients_to_original(backend, mapping, journal, target_monitor, capt
                 '); assert(w and w.pid==' + str(client['pid']) +
                 ' and w.workspace and w.workspace.id==' + str(mapping['target']) +
                 ' and w.workspace.monitor and w.workspace.monitor.name==' + json.dumps(target_monitor) +
-                ' and d and d.name==' + json.dumps(mapping['name']) +
+                ' and d and d.name==' + _lua_string(mapping['name']) +
                 ' and d.monitor and d.monitor.name==' + json.dumps(mapping['monitor']) +
                 '); return hl.dispatch(hl.dsp.window.move({workspace=' + json.dumps(str(mapping['origin'])) +
                 ', follow=false, window=' + selector + '})) end)()')
@@ -411,7 +423,7 @@ def restore_bank(backend, mappings, journal, target_monitor=None, origin_monitor
                 journal({'kind': 'restore-new-app', 'target': extra['id'],
                          'origin': destination, 'monitor': origin_monitor,
                          'clients': _client_lineage(backend, extra['id'])})
-                _atomic_move(backend, extra['id'], origin_monitor)
+                _atomic_move(backend, extra['id'], origin_monitor, extra['name'], target_monitor)
                 current = _workspace_snapshot(backend)
                 moved = next((entry for entry in current if entry['monitor'] == origin_monitor and
                               entry['windows'] > 0 and entry['id'] in {extra['id'], destination}), None)
@@ -459,6 +471,20 @@ def restore_bank(backend, mappings, journal, target_monitor=None, origin_monitor
             # inspected below. A closed original is recoverable only when its
             # owned target is empty (or absent) and no recorded client remains.
             if item is not None and item['monitor'] == mapping['monitor'] and item['id'] == mapping['origin']:
+                if source is not None and source['windows'] > 0:
+                    # The original clients are safe, but new clients still
+                    # occupy the mapped slot. Retain the journal and output.
+                    raise WorkspaceCompatibilityError('omarchy_workspace_restore_new_app')
+                continue
+            if (item is not None and item['monitor'] == mapping['monitor'] and
+                    item['id'] == mapping['target'] and
+                    any(event.get('kind') == 'restore' and event.get('target') == mapping['target'] and
+                        event.get('monitor') == mapping['monitor'] for event in recovery_events)):
+                if destination is not None:
+                    raise WorkspaceCompatibilityError('omarchy_workspace_restore_collision')
+                journal({'kind': 'restore-normalize', 'old': item['id'], 'new': mapping['origin']})
+                _change_id(backend, item['id'], mapping['origin'])
+                current = _workspace_snapshot(backend)
                 continue
             if item is not None and (item['monitor'] != target_monitor or item['id'] != mapping['target']):
                 raise WorkspaceCompatibilityError('omarchy_workspace_restore_client_moved')
@@ -493,7 +519,7 @@ def restore_bank(backend, mappings, journal, target_monitor=None, origin_monitor
         if mapping.get('windows', 0) == 0 and item.get('windows', 0) > 0:
             raise WorkspaceCompatibilityError('omarchy_workspace_restore_new_app')
         journal({'kind': 'restore', 'target': item['id'], 'monitor': mapping['monitor']})
-        _atomic_move(backend, item['id'], mapping['monitor'])
+        _atomic_move(backend, item['id'], mapping['monitor'], item['name'], item['monitor'])
         current = _workspace_snapshot(backend)
         moved = None
         if lineage and callable(clients):

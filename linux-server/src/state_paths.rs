@@ -1,6 +1,6 @@
 use std::fs::{self, File, Metadata};
 use std::io;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Component, Path, PathBuf};
 
 fn failure(message: &str) -> io::Error {
@@ -114,7 +114,7 @@ pub fn ensure_state_directory(path: &Path) -> io::Result<()> {
         match fs::symlink_metadata(&current) {
             Ok(metadata) => validate_directory_metadata(&metadata, false)?,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                fs::create_dir(&current)?;
+                fs::DirBuilder::new().mode(0o700).create(&current)?;
             }
             Err(error) => return Err(error),
         }

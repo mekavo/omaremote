@@ -44,7 +44,8 @@ install_host() {
         printf 'Desktop controls require Python 3, python-gobject and GTK 3\n' >&2; exit 1
     }
     if [[ $mode == install ]]; then
-        cargo build --release --manifest-path "$repo_dir/linux-server/Cargo.toml"
+        cargo build --locked --release --manifest-path "$repo_dir/linux-server/Cargo.toml" \
+            --target-dir "$repo_dir/linux-server/target"
     fi
     mkdir -p "$(dirname -- "$binary")"
     install -m 0755 "$repo_dir/linux-server/target/release/omaremote-host" "$binary.new"
@@ -103,7 +104,7 @@ install_host() {
     cat >"$unit_file" <<EOF
 [Unit]
 Description=Omaremote Hyprland remote desktop host
-After=graphical-session.target omaremote-auth.service
+After=omaremote-auth.service
 Requires=omaremote-auth.service
 PartOf=graphical-session.target
 
@@ -122,12 +123,11 @@ Environment=OMAREMOTE_SHADE_ENABLED=$shade_enabled
 Environment=OMAREMOTE_SHADE_VISUAL=$shade_visual
 
 [Install]
-WantedBy=default.target
+WantedBy=graphical-session.target
 EOF
     cat >"$auth_unit_file" <<EOF
 [Unit]
 Description=Omaremote private Linux account authentication
-After=graphical-session.target
 PartOf=graphical-session.target
 
 [Service]
@@ -144,7 +144,7 @@ TimeoutStopSec=10
 Environment=$temp_environment
 
 [Install]
-WantedBy=default.target
+WantedBy=graphical-session.target
 EOF
     install -m 0755 "$repo_dir/tools/omaremote-owner.py" "$owner_script"
     install -m 0644 "$repo_dir/tools/omaremote-session.py" "$(dirname -- "$binary")/omaremote-session.py.new"
@@ -179,7 +179,8 @@ EOF
     # Publish every required helper before exposing the listener. In particular,
     # first installs must not accept a session before the media worker exists.
     systemctl --user daemon-reload
-    systemctl --user enable omaremote-auth.service omaremote-host.service
+    # Reenable migrates links created by older default.target installations.
+    systemctl --user reenable omaremote-auth.service omaremote-host.service
     systemctl --user restart omaremote-auth.service
     systemctl --user restart omaremote-host.service
     printf 'Installed and started omaremote-host.service\n'

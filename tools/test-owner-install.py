@@ -18,7 +18,25 @@ def main():
         stubs.mkdir()
         calls = directory / "service-calls"
         for name, script in {
-            "cargo": "#!/usr/bin/env bash\nexit 0\n",
+            "cargo": '''#!/usr/bin/env bash
+set -eu
+target=
+directory=
+while (( $# )); do
+    case $1 in
+        --target) target=$2; shift ;;
+        --target-dir) directory=$2; shift ;;
+    esac
+    shift
+done
+[[ -n $directory ]]
+if [[ -n $target ]]; then
+    mkdir -p "$directory/$target/release"
+    cp "$OMAREMOTE_INSTALL_TEST_REPO/linux-server/target/release/omaremote-host" "$directory/$target/release/"
+else
+    [[ $directory == "$OMAREMOTE_INSTALL_TEST_REPO/linux-server/target" ]]
+fi
+''',
             "systemctl": '''#!/usr/bin/env bash
 if [[ $* == *"restart omaremote-host.service"* ]]; then
     for component in omaremote-media.py omaremote-session.py omaremote-lock-adapter.py omarchy-lock/RemoteUnlock.qml desktop/managed_display.py desktop/omarchy_workspaces.py desktop/omarchy_workspace_policy.py desktop/display_worker.py desktop/session_shade.py desktop/SessionShade.qml desktop/omaremote-emblem.png; do
@@ -80,6 +98,12 @@ exec /usr/bin/install "$@"
         assert (home / ".local/share/icons/hicolor/256x256/apps/omaremote-host.png").is_file()
         private_temp = home / ".config/omaremote/tmp"
         assert private_temp.stat().st_mode & 0o777 == 0o700
+        for service in (unit, auth_unit):
+            definition = service.read_text()
+            assert "WantedBy=graphical-session.target" in definition
+            assert "PartOf=graphical-session.target" in definition
+            assert "After=graphical-session.target" not in definition
+        assert "reenable omaremote-auth.service omaremote-host.service" in calls.read_text()
         assert "restart omaremote-host.service" in calls.read_text()
         assert "restart omaremote-auth.service" in calls.read_text()
         assert "NoNewPrivileges=yes" in unit.read_text()
@@ -95,13 +119,14 @@ exec /usr/bin/install "$@"
         handoff = directory / "handoff"
         handoff.mkdir()
         subprocess.run(["bash", str(repository / "tools/stage-host-preview.sh"), str(handoff)],
-                       check=True, timeout=15)
+                       env=environment, check=True, timeout=30)
         subprocess.run(["sha256sum", "--strict", "--check", "SHA256SUMS"],
                        cwd=handoff, check=True, timeout=15)
         bundle = handoff / "bundle"
         bundle.mkdir()
         with tarfile.open(handoff / "omaremote-host-x86_64.tar.gz") as archive:
             archive.extractall(bundle, filter="data")
+        cargo_stub = (stubs / "cargo").read_text()
         (stubs / "cargo").write_text("#!/usr/bin/env bash\nexit 76\n")
         prebuilt = ["bash", str(bundle / "bin/omaremote-host"), "install-prebuilt"]
         subprocess.run(prebuilt, env=environment, check=True, capture_output=True, timeout=20)
@@ -113,7 +138,7 @@ exec /usr/bin/install "$@"
         assert result.returncode != 0 and b"FAILED" in result.stdout
         assert calls.read_text() == ""
         assert filecmp.cmp(binary, repository / "linux-server/target/release/omaremote-host", shallow=False)
-        (stubs / "cargo").write_text("#!/usr/bin/env bash\nexit 0\n")
+        (stubs / "cargo").write_text(cargo_stub)
 
         environment['OMAREMOTE_ENABLE_ADAPTIVE_LAYOUT']='1'
         install()

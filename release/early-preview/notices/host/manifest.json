@@ -329,6 +329,14 @@
       "source_file": "LICENSE-MIT",
       "path": "zmij-1.0.23/LICENSE-MIT.txt",
       "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    {
+      "package": "zmij",
+      "version": "1.0.23",
+      "license_expression": "MIT",
+      "source_file": "https://github.com/vitaut/zmij/blob/main/LICENSE",
+      "path": "zmij-1.0.23/LICENSE-UPSTREAM-MIT.txt",
+      "sha256": "a69b36adb8d116376bcd580772fa45f08fffecc17833cb9822532f4e4f5ec372"
     }
   ],
   "status": "private review; not redistribution approval",

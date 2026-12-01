@@ -316,7 +316,7 @@ fn invoke(directory: &Path, helper: &Path, request: &Value) -> io::Result<Value>
     }
     let file = OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(helper)?;
     crate::state_paths::validate_public_file(&file, "untrusted display helper")?;
     let bytes = serde_json::to_vec(request)?;
@@ -459,10 +459,20 @@ pub fn recover(directory: &Path) -> io::Result<()> {
         Err(error) => return Err(error),
         Ok(_) => crate::state_paths::validate_state_directory(&state)?,
     }
-    match fs::symlink_metadata(state.join("display-recovery.json")) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-        Ok(_) => (),
+    let mut recovery_needed = false;
+    for receipt in [
+        "display-recovery.json",
+        "shade.json",
+        "take-control-bind.json",
+    ] {
+        match fs::symlink_metadata(state.join(receipt)) {
+            Ok(_) => recovery_needed = true,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+            Err(error) => return Err(error),
+        }
+    }
+    if !recovery_needed {
+        return Ok(());
     }
     let value = invoke(directory, &helper_path()?, &json!({"op":"recover"}))?;
     if value.as_object().is_none_or(|object| object.len() != 1) {

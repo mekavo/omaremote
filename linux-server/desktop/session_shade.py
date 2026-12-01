@@ -19,6 +19,7 @@ import stat
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import syslog
 from typing import Any, Callable, Sequence
@@ -239,10 +240,9 @@ class SessionShade:
         from managed_display import trusted_directory
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         trusted_directory(directory)
-        temporary = self.record_path.with_suffix(".tmp")
         payload = {"version": 1, "instance": record.instance, "nonce": record.nonce,
                    "pid": record.pid, "outputs": list(record.outputs)}
-        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        fd, temporary = tempfile.mkstemp(prefix=".shade-", suffix=".tmp", dir=directory)
         try:
             with os.fdopen(fd, "w", encoding="ascii") as stream:
                 json.dump(payload, stream, separators=(",", ":"))
@@ -476,17 +476,24 @@ class SessionShade:
             deadline = time.monotonic() + 0.9
             while self._pid_alive(record.pid) and time.monotonic() < deadline:
                 time.sleep(0.03)
+        if owned_process is not None:
+            process_gone = owned_process.poll() is not None
+        else:
+            process_gone = record is not None and not self._pid_alive(record.pid)
+        if not process_gone:
+            # An IPC acknowledgement only schedules the QML shutdown.
+            # Preserve the receipt so another recovery worker can retry.
+            return False
         self._process = None
         self._record = None
-        process_gone = (owned_process is not None and owned_process.poll() is not None)
-        if ok or (record is not None and (process_gone or not self._pid_alive(record.pid))):
+        if record is not None:
             try:
                 self.record_path.unlink()
             except FileNotFoundError:
                 pass
             except OSError:
                 return False
-        return ok or (record is not None and not self._pid_alive(record.pid))
+        return True
 
     @staticmethod
     def _pid_alive(pid: int) -> bool:

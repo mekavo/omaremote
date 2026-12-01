@@ -143,7 +143,7 @@ internal class RealtimeVideoReceiver(
     /** Bounded enqueue, no automatic replay. Caller must retain its own input
      * queue policy and distinguish accepted-to-send from host acknowledgement.
      */
-    fun sendControl(bytes: ByteArray, result: (Boolean) -> Unit) {
+    fun sendControl(bytes: ByteArray, claim: () -> Boolean, result: (Boolean) -> Unit) {
         // A 4 KiB text draft can grow when encoded in the JSON request.
         require(bytes.size in 1..16 * 1024)
         val copy = bytes.copyOf()
@@ -152,7 +152,7 @@ internal class RealtimeVideoReceiver(
             worker.execute {
                 val target = channel
                 val accepted = !closed.get() && target != null && target.state() == DataChannel.State.OPEN && target.bufferedAmount() < 16384 &&
-                    target.send(DataChannel.Buffer(ByteBuffer.wrap(copy), true))
+                    claim() && target.send(DataChannel.Buffer(ByteBuffer.wrap(copy), true))
                 result(accepted)
             }
         } catch (_: RejectedExecutionException) { result(false) }
@@ -190,7 +190,7 @@ internal class RealtimeVideoReceiver(
         override fun onRenegotiationNeeded() = Unit
         override fun onTrack(value: RtpTransceiver) { dispatch { attach(value.receiver.track() as? VideoTrack) } }
         override fun onDataChannel(value: DataChannel) {
-            dispatch {
+            dispatch(onDiscard = { value.dispose() }) {
                 if (channel != null || value.label() != "control") { value.close(); value.dispose(); return@dispatch }
                 channel = value
                 value.registerObserver(object : DataChannel.Observer {
@@ -215,15 +215,23 @@ internal class RealtimeVideoReceiver(
 
     private fun sdpObserver(onSet: () -> Unit = {}, onCreate: (SessionDescription) -> Unit = {}) = object : SdpObserver {
         override fun onCreateSuccess(value: SessionDescription) { dispatch { onCreate(value) } }
-        override fun onSetSuccess() { dispatch(onSet) }
+        override fun onSetSuccess() { dispatch(action = onSet) }
         override fun onCreateFailure(message: String) { dispatch { fail(RealtimeFailure.ANSWER) } }
         override fun onSetFailure(message: String) { dispatch { fail(RealtimeFailure.DESCRIPTION) } }
     }
 
     private fun fail(cause: RealtimeFailure) { lastFailure = cause; state(RealtimeState.FAILED); close() }
-    private fun dispatch(action: () -> Unit): Boolean {
-        if (closed.get()) return false
-        return try { worker.execute { if (!closed.get()) action() }; true } catch (_: RejectedExecutionException) { false }
+    private fun dispatch(onDiscard: () -> Unit = {}, action: () -> Unit): Boolean {
+        if (!closed.get()) {
+            try {
+                worker.execute { if (closed.get()) onDiscard() else action() }
+                return true
+            } catch (_: RejectedExecutionException) {
+                // Shutdown won before the worker accepted this action.
+            }
+        }
+        onDiscard()
+        return false
     }
 
     override fun close() {

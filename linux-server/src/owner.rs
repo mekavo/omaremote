@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -114,8 +114,23 @@ fn omarchy_version() -> Option<String> {
     let root = std::env::var_os("OMARCHY_PATH")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/usr/share/omarchy"));
-    let file = root.join("version");
-    let data = fs::read_to_string(file).ok()?;
+    read_omarchy_version(&root.join("version"))
+}
+
+fn read_omarchy_version(path: &Path) -> Option<String> {
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
+        .open(path)
+        .ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut data = String::new();
+    file.take(1025).read_to_string(&mut data).ok()?;
+    if data.len() > 1024 {
+        return None;
+    }
     let line = data.lines().next()?.trim();
     (!line.is_empty() && line.len() <= 128 && !line.chars().any(char::is_control))
         .then(|| line.to_owned())
@@ -236,6 +251,32 @@ fn same_user_peer(stream: &UnixStream) -> io::Result<()> {
     Ok(())
 }
 
+fn monotonic_ms() -> io::Result<u64> {
+    let mut time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut time) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(time.tv_sec as u64 * 1000 + time.tv_nsec as u64 / 1_000_000)
+}
+
+fn check_request_deadline(deadline: Option<&Value>) -> io::Result<()> {
+    if let Some(value) = deadline {
+        let expires = value
+            .as_u64()
+            .ok_or_else(|| io::Error::other("invalid owner deadline"))?;
+        if monotonic_ms()? >= expires {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "owner request expired",
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn answer(
     request: Value,
     pairing: &Mutex<PairingState>,
@@ -254,12 +295,15 @@ fn answer(
         .ok_or_else(|| io::Error::other("missing operation"))?;
     if object.keys().any(|key| {
         key != "op"
+            && key != "deadline_ms"
             && !(op == "revoke" && key == "device_id")
             && !(matches!(op, "take-control" | "retry-recovery")
                 && (key == "generation" || key == "instance"))
     }) {
         return Err(io::Error::other("unknown request field"));
     }
+    let deadline = object.get("deadline_ms");
+    check_request_deadline(deadline)?;
     match op {
         // Immutable public server identity must remain available while a
         // display worker is called under the session mutex. Requiring full
@@ -334,6 +378,7 @@ fn answer(
             let mut state = activity
                 .try_lock()
                 .map_err(|_| io::Error::other("session busy"))?;
+            check_request_deadline(deadline)?;
             state.take_back_control(generation)?;
             Ok(json!({"ok":true,"recovering":true,"lock_on_exit":state.lock_on_disconnect()}))
         }
@@ -352,13 +397,14 @@ fn answer(
             let mut state = activity
                 .try_lock()
                 .map_err(|_| io::Error::other("session busy"))?;
+            check_request_deadline(deadline)?;
             state.request_lock_retry(generation)?;
             Ok(json!({"ok":true,"scheduled":true,"generation":generation,"instance":instance}))
         }
         "account-status" => crate::account::status(account_path),
         "status" | "pair" | "close-pairing" => {
             let mut state = pairing
-                .lock()
+                .try_lock()
                 .map_err(|_| io::Error::other("pairing unavailable"))?;
             if op == "pair" {
                 let code = (0..8)
@@ -369,6 +415,7 @@ fn answer(
                         Err(error) => Some(Err(error)),
                     })
                     .unwrap_or_else(|| Err(io::Error::other("could not rotate pairing code")))?;
+                check_request_deadline(deadline)?;
                 *state = PairingState {
                     code,
                     expires: Instant::now() + Duration::from_secs(300),
@@ -376,10 +423,11 @@ fn answer(
                     attempts_left: PAIRING_ATTEMPTS,
                 };
                 return Ok(
-                    json!({"ok":true,"code":state.code,"expires_in":300,"fingerprint":fingerprint}),
+                    json!({"ok":true,"code":state.code,"expires_in":300,"fingerprint":fingerprint,"instance":instance}),
                 );
             }
             if op == "close-pairing" {
+                check_request_deadline(deadline)?;
                 state.used = true;
                 return Ok(json!({"ok":true}));
             }
@@ -388,7 +436,7 @@ fn answer(
                 .saturating_duration_since(Instant::now())
                 .as_secs();
             Ok(
-                json!({"ok":true,"fingerprint":fingerprint,"pairing_seconds":seconds,
+                json!({"ok":true,"fingerprint":fingerprint,"instance":instance,"pairing_seconds":seconds,
                 "pairing_available":!state.used && state.attempts_left > 0 && seconds > 0,
                 "desktop_unlock_configured": account_path.parent().is_some_and(crate::desktop_unlock::available)}),
             )
@@ -408,10 +456,11 @@ fn answer(
                 .and_then(Value::as_str)
                 .filter(|id| id.len() == 48 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
                 .ok_or_else(|| io::Error::other("invalid device ID"))?;
-            registry
-                .lock()
-                .map_err(|_| io::Error::other("registry unavailable"))?
-                .revoke(id)?;
+            let registry = registry
+                .try_lock()
+                .map_err(|_| io::Error::other("registry unavailable"))?;
+            check_request_deadline(deadline)?;
+            registry.revoke(id)?;
             Ok(json!({"ok":true}))
         }
         _ => Err(io::Error::other("unknown owner operation")),
@@ -506,9 +555,15 @@ pub fn request_with_generation(
     }
     let path = private_directory(state, false)?.join("control.sock");
     socket_metadata(&path)?;
-    let mut stream = UnixStream::connect(path)?;
+    let mut stream = crate::connections::connect_local(&path)?;
     same_user_peer(&stream)?;
     let mut message = json!({"op":operation});
+    if matches!(
+        operation,
+        "pair" | "close-pairing" | "revoke" | "take-control" | "retry-recovery"
+    ) {
+        message["deadline_ms"] = json!(monotonic_ms()? + DEADLINE.as_millis() as u64);
+    }
     if let Some(id) = device_id {
         message["device_id"] = json!(id);
     }
@@ -536,6 +591,29 @@ mod tests {
     use super::*;
     use std::net::Shutdown;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn expired_owner_mutation_does_not_rotate_pairing_code() {
+        let pairing = Mutex::new(PairingState {
+            code: "123456".into(),
+            expires: Instant::now() + DEADLINE,
+            used: false,
+            attempts_left: PAIRING_ATTEMPTS,
+        });
+        let registry = Mutex::new(devices::Registry::new(Path::new("unused-registry").into()));
+        let activity = Mutex::new(crate::session::Session::default());
+        let result = answer(
+            json!({"op":"pair","deadline_ms":monotonic_ms().unwrap()}),
+            &pairing,
+            None,
+            &registry,
+            Path::new("unused-account"),
+            &activity,
+            "fixture",
+        );
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert_eq!(pairing.lock().unwrap().code, "123456");
+    }
 
     struct Fixture {
         directory: PathBuf,
@@ -566,6 +644,24 @@ mod tests {
             used: false,
             attempts_left: PAIRING_ATTEMPTS,
         }))
+    }
+
+    #[test]
+    fn omarchy_version_ignores_pipes_and_overlong_files() {
+        let fixture = Fixture::new();
+        let path = fixture.directory.join("version");
+        assert!(Command::new("mkfifo")
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success());
+        assert_eq!(read_omarchy_version(&path), None);
+        fs::remove_file(&path).unwrap();
+
+        fs::write(&path, "4.5.0\n").unwrap();
+        assert_eq!(read_omarchy_version(&path).as_deref(), Some("4.5.0"));
+        fs::write(&path, format!("4.5.0\n{}", "x".repeat(1024))).unwrap();
+        assert_eq!(read_omarchy_version(&path), None);
     }
 
     #[test]
@@ -644,6 +740,9 @@ mod tests {
         assert_eq!(status["fingerprint"], "ab".repeat(32));
         assert!(status.get("code").is_none());
         let response = request(&fixture.directory, "pair", None).unwrap();
+        let identity = request(&fixture.directory, "host-instance", None).unwrap();
+        assert_eq!(status["instance"], identity["instance"]);
+        assert_eq!(response["instance"], identity["instance"]);
         let code = response["code"].as_str().unwrap();
         assert_eq!(code.len(), 6);
         assert!(code.bytes().all(|byte| byte.is_ascii_digit()));

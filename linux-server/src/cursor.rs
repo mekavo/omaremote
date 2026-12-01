@@ -5,9 +5,8 @@
 //! is simply a missing sample; it never affects the media or input paths.
 use serde_json::Value;
 use std::io::{self, Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
-use std::os::unix::io::{AsRawFd, FromRawFd};
-use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -124,7 +123,7 @@ fn read_from_path(source: Source, path: &std::path::Path) -> io::Result<Option<P
             "untrusted cursor socket",
         ));
     }
-    let mut socket = connect_bounded(path, Duration::from_millis(90))?;
+    let mut socket = crate::connections::connect_local(path)?;
     let mut peer: libc::ucred = unsafe { std::mem::zeroed() };
     let mut peer_len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
     let peer_ok = unsafe {
@@ -200,91 +199,6 @@ fn read_from_path(source: Source, path: &std::path::Path) -> io::Result<Option<P
         x: (fx.round() as u32).min(source.width - 1),
         y: (fy.round() as u32).min(source.height - 1),
     }))
-}
-
-fn connect_bounded(path: &std::path::Path, timeout: Duration) -> io::Result<UnixStream> {
-    use std::os::unix::ffi::OsStrExt;
-    let bytes = path.as_os_str().as_bytes();
-    if bytes.len() >= 108 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "cursor socket path too long",
-        ));
-    }
-    let fd = unsafe {
-        libc::socket(
-            libc::AF_UNIX,
-            libc::SOCK_STREAM | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK,
-            0,
-        )
-    };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
-    address.sun_family = libc::AF_UNIX as libc::sa_family_t;
-    for (slot, byte) in address.sun_path.iter_mut().zip(bytes.iter().copied()) {
-        *slot = byte as libc::c_char;
-    }
-    let length = (std::mem::size_of_val(&address.sun_family) + bytes.len() + 1) as libc::socklen_t;
-    let result =
-        unsafe { libc::connect(fd, (&address as *const libc::sockaddr_un).cast(), length) };
-    if result < 0
-        && !matches!(
-            io::Error::last_os_error().raw_os_error(),
-            Some(libc::EINPROGRESS | libc::EAGAIN)
-        )
-    {
-        let e = io::Error::last_os_error();
-        unsafe {
-            libc::close(fd);
-        }
-        return Err(e);
-    }
-    let mut pollfd = libc::pollfd {
-        fd,
-        events: libc::POLLOUT,
-        revents: 0,
-    };
-    let millis = timeout.as_millis().min(i32::MAX as u128) as i32;
-    if unsafe { libc::poll(&mut pollfd, 1, millis) } <= 0 {
-        unsafe {
-            libc::close(fd);
-        }
-        return Err(io::Error::new(
-            io::ErrorKind::TimedOut,
-            "cursor socket connect timeout",
-        ));
-    }
-    let mut error = 0i32;
-    let mut size = std::mem::size_of::<i32>() as libc::socklen_t;
-    if unsafe {
-        libc::getsockopt(
-            fd,
-            libc::SOL_SOCKET,
-            libc::SO_ERROR,
-            (&mut error as *mut i32).cast(),
-            &mut size,
-        )
-    } != 0
-        || error != 0
-    {
-        unsafe {
-            libc::close(fd);
-        }
-        return Err(io::Error::from_raw_os_error(if error == 0 {
-            libc::ECONNREFUSED
-        } else {
-            error
-        }));
-    }
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    if flags >= 0 {
-        unsafe {
-            libc::fcntl(fd, libc::F_SETFL, flags & !libc::O_NONBLOCK);
-        }
-    }
-    Ok(unsafe { UnixStream::from_raw_fd(fd) })
 }
 
 pub struct Tracker {
@@ -370,6 +284,7 @@ impl Drop for Tracker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     use std::os::unix::net::UnixListener;
     use std::time::Instant;
 
@@ -387,7 +302,10 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("omaremote-cursor-{}-{}", std::process::id(), label));
         let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir(&root).unwrap();
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&root)
+            .unwrap();
         let path = root.join("cursor.sock");
         (root, path)
     }
@@ -413,6 +331,7 @@ mod tests {
             Err(error) if error.kind() == io::ErrorKind::PermissionDenied => return,
             Err(error) => panic!("{error}"),
         };
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         let worker = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             let mut request = [0u8; 32];
@@ -434,6 +353,7 @@ mod tests {
             Err(error) if error.kind() == io::ErrorKind::PermissionDenied => return,
             Err(error) => panic!("{error}"),
         };
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         let worker = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             let mut request = [0u8; 32];
@@ -458,6 +378,7 @@ mod tests {
             Err(error) if error.kind() == io::ErrorKind::PermissionDenied => return,
             Err(error) => panic!("{error}"),
         };
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
         std::os::unix::fs::symlink(&target, &path).unwrap();
         assert!(read_from_path(source(), &path).is_err());
         drop(listener);

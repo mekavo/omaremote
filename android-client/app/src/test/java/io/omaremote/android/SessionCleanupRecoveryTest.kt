@@ -35,9 +35,10 @@ class SessionCleanupRecoveryTest {
     @Test fun hostRollbackRequiresExplicitCleanupConfirmation() {
         val older = explicitCleanupConfirmation(failure(409, "session_not_current"))
         val error = older.exceptionOrNull() as HostResponseFailure
-        assertEquals(426, error.status)
-        assertEquals("cleanup_confirmation_unsupported", error.code)
-        assertFalse(canReauthenticateAfterCleanup(423, "linux_login_required", older))
+        assertEquals(409, error.status)
+        assertEquals("session_not_current", error.code)
+        assertTrue(older.isFailure)
+        assertTrue(canReauthenticateAfterCleanup(423, "linux_login_required", older))
 
         for ((status, code) in listOf(
             409 to "session_recovering", 500 to "lock_failed",
@@ -52,5 +53,12 @@ class SessionCleanupRecoveryTest {
 
     @Test fun confirmedCleanupAllowsNormalExistingSignInRefresh() {
         assertTrue(canReauthenticateAfterCleanup(401,"unauthorized",Result.success(Unit)))
+    }
+    @Test fun expiredTicketStillAllowsCloseOfKnownLease() {
+        val unknown = failure(409, "startup_ticket_unknown")
+        assertTrue(canCloseAcceptedLeaseAfterCancellation(unknown, "accepted"))
+        assertFalse(canCloseAcceptedLeaseAfterCancellation(unknown, null))
+        assertFalse(canCloseAcceptedLeaseAfterCancellation(failure(409, "startup_cleanup_pending"), "accepted"))
+        assertFalse(canCloseAcceptedLeaseAfterCancellation(Result.failure(SocketTimeoutException()), "accepted"))
     }
 }

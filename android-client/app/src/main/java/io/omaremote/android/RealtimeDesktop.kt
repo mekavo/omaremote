@@ -94,6 +94,7 @@ internal class RealtimeDesktop(
     private val cancellation = PendingSessionClose()
     init { cancellation.preferLock(lockOnDisconnect) }
     private val pending = ConcurrentHashMap<Long, (Result<Unit>) -> Unit>()
+    val inputRouteIdentity = Any()
     private val slots = Semaphore(16)
     private val sequence = AtomicLong()
     private val timers = ScheduledThreadPoolExecutor(1) { Thread(it,"omaremote-media-timeouts").apply { isDaemon=true } }.apply { removeOnCancelPolicy=true }
@@ -378,8 +379,20 @@ internal class RealtimeDesktop(
         if(closed.get()) { complete(id,Result.failure(java.util.concurrent.CancellationException()));return }
         try {
             val bytes=JSONObject().put("id",id).put("path","/input").put("body",JSONObject(body)).toString().toByteArray(StandardCharsets.UTF_8)
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
             timers.schedule({ complete(id,Result.failure(SocketTimeoutException("Input was not acknowledged"))) },3,TimeUnit.SECONDS)
-            engine.get()?.sendControl(bytes) { accepted -> if(!accepted)complete(id,Result.failure(IOException("Input channel unavailable"))) }
+            engine.get()?.sendControl(bytes, claim = {
+                // computeIfPresent and timeout removal serialize on this ID.
+                // Once claimed, an absent acknowledgement is still uncertain.
+                if (!isCurrent()) false else {
+                    var claimed = false
+                    pending.computeIfPresent(id) { _, current ->
+                        claimed = !closed.get() && System.nanoTime() - deadline < 0
+                        current
+                    }
+                    claimed
+                }
+            }) { accepted -> if(!accepted)complete(id,Result.failure(IOException("Input channel unavailable"))) }
                 ?: complete(id,Result.failure(IOException("Input channel unavailable")))
         } catch(error:Exception) { complete(id,Result.failure(error)) }
     }

@@ -59,7 +59,8 @@ class ControlTransportTest {
                         repeat(40) {
                             assertTrue(f.consume(socket).startsWith("POST /input HTTP/1.1"))
                             val connection = if (it == 39) "close" else "keep-alive"
-                            socket.outputStream.apply { write("HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: $connection\r\n\r\n".toByteArray()); flush() }
+                            val legacyLength = if (it % 2 == 0) "Content-Length: 0\r\n" else ""
+                            socket.outputStream.apply { write("HTTP/1.1 204 No Content\r\n${legacyLength}Connection: $connection\r\n\r\n".toByteArray()); flush() }
                             count++
                         }
                     }

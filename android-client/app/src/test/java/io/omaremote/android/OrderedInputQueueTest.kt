@@ -38,7 +38,10 @@ class OrderedInputQueueTest {
         try {
             queue.submit("inflight"); assertTrue(started.await(3, TimeUnit.SECONDS))
             queue.submit("move"); queue.submit("lock"); queue.submit("click")
-            queue.clear { it == "lock" }; release.countDown()
+            val inspected = mutableListOf<String>()
+            queue.clear { inspected.add(it); it == "lock" }
+            assertEquals(listOf("move", "lock", "click"), inspected)
+            release.countDown()
             assertTrue(done.await(3, TimeUnit.SECONDS)); assertEquals(listOf("inflight", "lock"), result.toList())
         } finally { release.countDown(); queue.close() }
     }
@@ -72,5 +75,52 @@ class OrderedInputQueueTest {
             assertTrue(done.await(3, TimeUnit.SECONDS)); assertEquals(listOf(1, 4), result.toList())
             queue.close(); assertFalse(queue.submit(5))
         } finally { release.countDown(); queue.close() }
+    }
+    @Test fun releaseKeepsItsPlaceAfterEarlierInputWhenQueueIsFull() {
+        val started = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val done = CountDownLatch(3)
+        val delivered = Collections.synchronizedList(mutableListOf<String>())
+        val discarded = mutableListOf<String>()
+        val queue = OrderedInputQueue<String>(
+            capacity = 2,
+            essential = { it == "release" || it == "close" },
+            onDiscard = { discarded.add(it) },
+        ) { item ->
+            if (item == "held") {
+                started.countDown()
+                check(resume.await(3, TimeUnit.SECONDS))
+            }
+            delivered.add(item)
+            done.countDown()
+        }
+        try {
+            assertTrue(queue.submit("held"))
+            assertTrue(started.await(3, TimeUnit.SECONDS))
+            assertTrue(queue.submit("earlier"))
+            assertTrue(queue.submit("evicted"))
+            assertTrue(queue.submit("release"))
+            assertEquals(listOf("evicted"), discarded)
+            resume.countDown()
+            assertTrue(done.await(3, TimeUnit.SECONDS))
+            assertEquals(listOf("held", "earlier", "release"), delivered.toList())
+        } finally {
+            resume.countDown()
+            queue.close()
+        }
+    }
+    @Test fun inputCannotChangeTransportUntilTheHostGrantsANewLease() {
+        val route = LeaseInputRoute<String>()
+        val realtime = Any()
+        val replacement = Any()
+        val http = Any()
+        assertTrue(route.accepts("old", realtime))
+        assertTrue(route.accepts("old", realtime))
+        assertFalse(route.accepts("old", http))
+        assertFalse(route.accepts("old", realtime))
+        assertTrue(route.accepts("new", http))
+        assertFalse(route.accepts("new", realtime))
+        assertTrue(route.accepts("next", realtime))
+        assertFalse(route.accepts("next", replacement))
     }
 }

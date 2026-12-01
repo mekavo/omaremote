@@ -20,6 +20,61 @@ Legacy display recovery remains packaged for cleanup of older sessions. Native
 cursor tracking uses bounded read-only Hyprland socket requests outside the
 session mutex. Zoom and panning happen in the Android viewer.
 
+## Install the prebuilt host
+
+When a preview supplies the x86-64 installer, download it and its matching
+checksum from the same trusted release. From the download directory in your
+Hyprland desktop terminal, run:
+
+```sh
+sha256sum --strict -c omaremote-host-install-x86_64.sh.sha256 && bash omaremote-host-install-x86_64.sh
+```
+
+Run it from an unlocked Hyprland desktop. The installer uses pacman to install
+any missing runtime packages, starts and tests the user input service, and
+asks before enabling native lock integration or granting your desktop account
+access to `/dev/uinput` if needed. That grant is tied to your account's numeric
+UID and is reapplied when the input device appears after reboot. To remove it,
+delete the installer-created files
+`/etc/udev/rules.d/70-omaremote-uinput.rules` and
+`/etc/modules-load.d/omaremote-uinput.conf`, then reboot. Pacman may ask for
+your sudo password. Cargo is only needed to build from source. Use the installer that
+matches your Android preview.
+
+If the installer detects one LAN subnet and finds UFW, it offers to allow
+TCP port 47991 from that subnet on the detected interface. Accept only if
+you trust that network. The rule is optional and applies only when UFW is
+already active.
+
+For manual UFW setup, replace `TRUSTED_SUBNET` with the network your phone
+connects from, such as `192.168.1.0/24`:
+
+```sh
+sudo ufw allow from TRUSTED_SUBNET to any port 47991 proto tcp
+```
+
+If the phone and host are on separate VLANs, the router also needs to allow
+that connection. To remove a rule, run `sudo ufw status numbered` and
+`sudo ufw delete RULE_NUMBER` with the number shown for the Omaremote rule.
+
+## Optional Tailscale access
+
+To give an Omarchy workstation its own address on your tailnet, run:
+
+```sh
+sudo pacman -S --needed tailscale
+sudo systemctl enable --now tailscaled
+sudo tailscale up
+tailscale ip -4
+```
+
+Open the sign-in URL printed by `tailscale up` and authorize the workstation
+on the same tailnet as the phone. In Omaremote, add the workstation's
+Tailscale IPv4 address on port `47991`. If your tailnet has access rules,
+allow this connection from the phone to the workstation. For a LAN-only
+setup, use the workstation's LAN address. See the
+[Tailscale Linux setup guide](https://tailscale.com/docs/install/linux).
+
 ## Prerequisites
 
 Building from source requires Rust 1.89+ (validated with 1.96.1), a C linker,

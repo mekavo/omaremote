@@ -11,6 +11,8 @@ import os
 import re
 from pathlib import Path
 import shutil
+import socket
+import struct
 import stat
 import subprocess
 import tempfile
@@ -114,6 +116,45 @@ def command(*args):
 
 def plugins():
     return json.loads(command('omarchy-shell', 'shell', 'listPlugins'))
+
+
+def adapter_listening(path):
+    try:
+        info = path.lstat()
+        if (not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.getuid() or
+                stat.S_IMODE(info.st_mode) != 0o600):
+            return False
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(0.3)
+            client.connect(str(path))
+            credentials = client.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i'))
+            if struct.unpack('3i', credentials)[1] != os.getuid():
+                return False
+            # A structurally invalid request gets a response before the locker
+            # considers authentication. This also works with installed v1 adapters.
+            client.sendall(b'{}\n')
+            with client.makefile('rb') as response:
+                reply = json.loads(response.readline(512))
+            return reply == {'protocol': 1, 'nonce': '', 'ok': False, 'error': 'invalid'}
+    except (OSError, ValueError):
+        return False
+
+
+def selected_lockers():
+    return [plugin['id'] for plugin in plugins() if plugin.get('enabled') and
+            (plugin['id'] == 'omarchy.lock' or plugin.get('clonedFrom') == 'omarchy.lock')]
+
+
+def adapter_selected():
+    return selected_lockers() == [PLUGIN_ID]
+
+
+def confirm_safe_lock_status():
+    status = json.loads(command('omarchy-shell', 'lock', 'status'))
+    if not isinstance(status, dict) or any(
+        status.get(key) is not False for key in ('locked', 'requested', 'pending', 'secure')
+    ):
+        raise RuntimeError('Native locker did not confirm an unlocked compositor; adapter files retained')
 
 
 def unlocked():
@@ -220,16 +261,18 @@ def install():
             if time.monotonic() >= deadline: raise RuntimeError('Staged plugin was not discovered')
             time.sleep(.05)
         replace_selected(config, previous, PLUGIN_ID)
-        applied = (json.dumps(config, indent=2) + '\n').encode()
+        replacement = (json.dumps(config, indent=2) + '\n').encode()
         unlocked()
+        if config_path.read_bytes() != original:
+            raise RuntimeError('Shell configuration changed during plugin discovery; retry installation')
+        applied = replacement
         write_config(config_path, applied)  # one atomic replacement; never two selected lockers
         path = state / 'desktop/unlock.sock'
         deadline = time.monotonic() + 8
-        while not path.exists() or stat.S_IMODE(path.stat().st_mode) != 0o600:
+        while not adapter_listening(path):
             if time.monotonic() >= deadline: raise RuntimeError('Lock adapter did not become ready')
             time.sleep(.1)
-        current = [value['id'] for value in plugins() if value.get('enabled') and (value['id'] == 'omarchy.lock' or value.get('clonedFrom') == 'omarchy.lock')]
-        if current != [PLUGIN_ID]: raise RuntimeError('Lock selection did not apply exclusively')
+        if not adapter_selected(): raise RuntimeError('Lock selection did not apply exclusively')
         print('Installed native password reconnect adapter; previous locker preserved: ' + previous)
         print('Configuration backup: ' + str(backup))
     except BaseException:
@@ -256,7 +299,11 @@ def remove():
     previous = metadata.get('previousPlugin')
     if metadata.get('adapterVersion') != 1 or not previous:
         raise RuntimeError('This is not a managed Omaremote lock adapter')
-    if not any(value['id'] == PLUGIN_ID and value.get('enabled') for value in plugins()):
+    current = selected_lockers()
+    if PLUGIN_ID not in current:
+        if len(current) != 1:
+            raise RuntimeError('Exactly one native locker must be selected; adapter files retained')
+        confirm_safe_lock_status()
         shutil.rmtree(target)
         command('omarchy-shell', 'shell', 'rescanPlugins')
         print('Removed inactive Omaremote lock adapter')
@@ -269,10 +316,12 @@ def remove():
     unlocked()
     write_config(path, (json.dumps(config, indent=2) + '\n').encode())
     deadline = time.monotonic() + 8
-    while not any(value['id'] == previous and value.get('enabled') for value in plugins()):
+    while selected_lockers() != [previous]:
         if time.monotonic() >= deadline: raise RuntimeError('Previous locker did not become selected; adapter files retained')
         time.sleep(.1)
-    json.loads(command('omarchy-shell', 'lock', 'status'))
+    confirm_safe_lock_status()
+    if selected_lockers() != [previous]:
+        raise RuntimeError('Native locker selection changed; adapter files retained')
     shutil.rmtree(target)
     command('omarchy-shell', 'shell', 'rescanPlugins')
     print('Restored previous native locker: ' + previous)
@@ -285,6 +334,7 @@ def main():
     group.add_argument('--stage-private-auth', type=Path)
     group.add_argument('--install', action='store_true')
     group.add_argument('--remove', action='store_true')
+    group.add_argument('--check-ready', action='store_true')
     parser.add_argument('--source', type=Path)
     args = parser.parse_args()
     if args.stage_private_auth:
@@ -297,6 +347,9 @@ def main():
         print('Prepared native lock adapter without changing the desktop: ' + str(args.stage))
     elif args.install:
         install()
+    elif args.check_ready:
+        path = Path.home() / '.config/omaremote/desktop/unlock.sock'
+        raise SystemExit(0 if adapter_listening(path) and adapter_selected() else 1)
     else:
         remove()
 

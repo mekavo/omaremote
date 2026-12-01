@@ -128,7 +128,7 @@ def local_service_diagnostics(binary: Path) -> dict[str, Any] | None:
         reason = 'host_service_stopped' if state in ('failed', 'inactive') else 'owner_api_unavailable'
         marker = DEFAULT_BINARY.parents[3] / '.config/omaremote/active-session'
         try:
-            fd = os.open(marker, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+            fd = os.open(marker, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
             with os.fdopen(fd, 'rb') as stream:
                 info = os.fstat(stream.fileno())
                 if not (stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and
@@ -174,6 +174,11 @@ def local_service_diagnostics(binary: Path) -> dict[str, Any] | None:
         return {'stage': 'startup', 'reason_code': reason, 'service_state': state}
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
+
+
+def require_matching_instance(expected: Any, reported: Any) -> None:
+    if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{32}", expected) or expected != reported:
+        raise OwnerError("Host identity changed or could not be verified. Refresh checks and try again.")
 
 
 def status_payload(payload: dict[str, Any]) -> tuple[str | None, int, bool]:
@@ -869,6 +874,7 @@ def run_gui(binary: Path, on_ready: Callable[[Any], None] | None = None) -> int:
                 if fallback is None:
                     raise
                 return {'_host_unavailable': True, '_local_addresses': local_addresses(), **fallback}
+            require_matching_instance(result.get("instance"), session.get("instance"))
             for key in ("active", "recovering", "generation_text", "instance", "device_name", "stage", "reason_code", "updated_at",
                         "host_version", "omarchy_version", "hyprland_version", "recorder_available",
                         "media_helper_available", "gstreamer_available", "ydotool_available",
@@ -890,12 +896,19 @@ def run_gui(binary: Path, on_ready: Callable[[Any], None] | None = None) -> int:
                     self.address_choice.append_text(address)
                 self.address_choice.set_active(available.index(selected) if selected in available else 0 if available else -1)
             self.address_value.set_text("\n".join(self.host_addresses) or "No network address available")
+            previous_instance = self.diagnostic_data.get('instance')
             self._apply_status(payload, error)
-            if not self.diagnostic_data.get('instance'):
-                self.fingerprint = None
+            instance = self.diagnostic_data.get('instance')
+            if not instance or instance != previous_instance:
                 self.login_ready = None
+                self.device_store.clear()
+                self.device_count.set_text("Device status unavailable")
+                self.device_empty.set_text("Checking authorized devices…")
+                self.device_empty.set_visible(True)
                 self.overview_login.set_text("Linux login: not verified")
                 self.account_status_value.set_text("Login status unavailable; refresh checks")
+            if not instance:
+                self.fingerprint = None
                 self.reconnect_status.set_text("Secure reconnect: not verified")
                 self.update_fingerprint()
             self.update_overview()
@@ -1118,11 +1131,20 @@ def run_gui(binary: Path, on_ready: Callable[[Any], None] | None = None) -> int:
 
         def request_pair(self, _button: Gtk.Button) -> None:
             self.clear_pairing("Requesting a new code…")
-            self.run_background("requesting pairing", lambda: pair_payload(invoke(self.binary, "pair")), self.apply_pair)
+            instance = self.diagnostic_data.get("instance")
+
+            def load_pair():
+                payload = invoke(self.binary, "pair")
+                require_matching_instance(instance, payload.get("instance"))
+                return pair_payload(payload)
+
+            self.run_background("requesting pairing", load_pair, self.apply_pair)
 
         def apply_pair(self, value: Any, error: Exception | None) -> None:
             if error:
                 self.clear_pairing()
+                self.fingerprint = None
+                self.update_fingerprint()
                 self.message.set_text(str(error) if isinstance(error, OwnerError) else "Host unavailable; update the host")
                 return
             code, expires, fingerprint = value

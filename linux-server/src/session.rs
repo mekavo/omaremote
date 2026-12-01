@@ -63,6 +63,7 @@ pub struct Session {
     lock_on_disconnect: bool,
     mouse_buttons: u8,
     unlock_deadline: Option<Instant>,
+    pub media_bind: Option<std::net::SocketAddr>,
     pub media: Option<crate::media::Media>,
     pub cursor_tracker: Option<crate::cursor::Tracker>,
     pub private_control: Option<crate::private_control::Control>,
@@ -101,6 +102,7 @@ impl Default for Session {
             lock_on_disconnect: true,
             mouse_buttons: 0,
             unlock_deadline: None,
+            media_bind: None,
             media: None,
             cursor_tracker: None,
             private_control: None,
@@ -119,14 +121,19 @@ impl Default for Session {
 impl Session {
     pub fn prepare_ticket(&mut self, now: Instant, owner: &str, id: &str) -> bool {
         let recovery_complete = !self.needs_lock() && self.display_operation.is_none();
-        self.tickets.retain(|_, ticket| {
+        let active_lease = self.last_heartbeat.map(|_| self.lease_id.as_str());
+        self.tickets.retain(|id, ticket| {
             if matches!(ticket.phase, TicketPhase::CancellationPending) {
                 if recovery_complete && ticket.worker_reaped() {
                     ticket.confirm_cancel(now);
                 }
                 return true;
             }
-            now < ticket.expires || matches!(ticket.phase, TicketPhase::Starting { .. })
+            now < ticket.expires
+                || matches!(ticket.phase, TicketPhase::Starting { .. })
+                || (matches!(ticket.phase, TicketPhase::Finished(_))
+                    && active_lease == Some(id.as_str())
+                    && ticket.owner == self.owner)
         });
         if self.tickets.len() >= TICKET_LIMIT || self.tickets.contains_key(id) {
             return false;
@@ -519,12 +526,30 @@ impl Session {
         self.background_deadline.is_none()
     }
 
+    #[cfg(test)]
     pub fn commit_initial_operation(
         &mut self,
         generation: u64,
         owner: &str,
         lease: &str,
         lock_on_disconnect: bool,
+    ) -> std::io::Result<u64> {
+        self.commit_initial_operation_with_policy(
+            generation,
+            owner,
+            lease,
+            lock_on_disconnect,
+            || Ok(()),
+        )
+    }
+
+    pub fn commit_initial_operation_with_policy(
+        &mut self,
+        generation: u64,
+        owner: &str,
+        lease: &str,
+        lock_on_disconnect: bool,
+        publish_policy: impl FnOnce() -> std::io::Result<()>,
     ) -> std::io::Result<u64> {
         if !self.permits_initial_commit(Instant::now())
             || !self.display_operation.as_ref().is_some_and(|(g, o, l)| {
@@ -536,6 +561,7 @@ impl Session {
                 "display operation superseded",
             ));
         }
+        publish_policy()?;
         self.interrupted_lease = None;
         self.media.take();
         self.cursor_tracker.take();
@@ -651,7 +677,9 @@ impl Session {
         self.lock_pending
     }
     pub fn lock_retry_ready(&self, now: Instant) -> bool {
-        self.lock_pending && self.lock_retry_at.is_none_or(|next| now >= next)
+        self.lock_pending
+            && self.display_operation.is_none()
+            && self.lock_retry_at.is_none_or(|next| now >= next)
     }
     pub fn request_lock_retry(&mut self, generation: u64) -> std::io::Result<()> {
         if generation == 0
@@ -785,6 +813,27 @@ mod tests {
             state.start_ticket(now + super::TICKET_TTL, "phone", "expired"),
             super::Startup::Reject
         ));
+    }
+
+    #[test]
+    fn expired_ticket_can_cancel_its_lease_but_cannot_replay() {
+        let now = Instant::now();
+        let mut state = Session::default();
+        assert!(state.prepare_ticket(now, "phone", "ticket"));
+        assert!(matches!(
+            state.start_ticket(now, "phone", "ticket"),
+            Startup::Begin
+        ));
+        let generation = state.start(now, "phone", "ticket").unwrap();
+        assert!(state.finish_ticket("ticket", Some(serde_json::json!({}))));
+        let later = now + TICKET_TTL;
+        assert!(state.prepare_ticket(later, "other", "next"));
+        assert!(matches!(
+            state.start_ticket(later, "phone", "ticket"),
+            Startup::Reject
+        ));
+        assert!(state.cancel_ticket(later, "phone", "ticket").is_some());
+        assert!(!state.active(generation));
     }
 
     #[test]
@@ -1151,12 +1200,15 @@ mod tests {
         });
         barrier.wait();
         assert!(status.join().unwrap());
-        session.lock().unwrap().close();
-        assert!(session
-            .lock()
-            .unwrap()
+        let mut state = session.lock().unwrap();
+        state.close();
+        assert!(state.needs_lock());
+        assert!(!state.lock_retry_ready(Instant::now()));
+        assert!(state
             .commit_initial_operation(generation, "phone", "lease-a", true)
             .is_err());
+        assert!(state.release_display_operation(generation, "phone", "lease-a"));
+        assert!(state.lock_retry_ready(Instant::now()));
     }
 
     #[test]

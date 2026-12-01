@@ -51,11 +51,153 @@ class InputSmokeInstrumentation : Instrumentation() {
         start()
     }
 
+    private fun checkStaleLibraryWrites() {
+        val directory = java.io.File(targetContext.cacheDir, "library-test-${System.nanoTime()}")
+        check(directory.mkdir())
+        val fixture = object : android.content.ContextWrapper(targetContext) {
+            override fun getFilesDir() = directory
+            override fun getSharedPreferences(name: String, mode: Int) =
+                targetContext.getSharedPreferences(directory.name, mode)
+        }
+        val preferences = fixture.getSharedPreferences("omaremote", 0)
+        val model = Class.forName("io.omaremote.android.OmaremoteState")
+        val constructor = model.getDeclaredConstructor().apply { isAccessible = true }
+        val initialize = model.getDeclaredMethod("initialize", android.content.Context::class.java).apply { isAccessible = true }
+        val refresh = model.getDeclaredMethod("refreshLibraryIfStale", android.content.Context::class.java,
+            android.content.SharedPreferences::class.java).apply { isAccessible = true }
+        val save = model.getDeclaredMethod("saveCurrentLibrary", android.content.Context::class.java,
+            android.content.SharedPreferences::class.java, List::class.java, List::class.java,
+            Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+        val servers = model.getDeclaredMethod("getServers").apply { isAccessible = true }
+        val newerHost = ServerProfile("newer", "Newer host", "192.0.2.10", "")
+        val staleHost = ServerProfile("stale", "Stale host", "192.0.2.11", "")
+        try {
+            HostTransport.configure(preferences)
+            val first = constructor.newInstance()
+            val second = constructor.newInstance()
+            initialize.invoke(first, fixture)
+            initialize.invoke(second, fixture)
+            check(refresh.invoke(first, fixture, preferences) == true)
+            check(save.invoke(second, fixture, preferences, listOf(newerHost), emptyList<CredentialProfile>(), false) == true)
+            check(save.invoke(first, fixture, preferences, listOf(staleHost), emptyList<CredentialProfile>(), false) == false)
+            check(refresh.invoke(first, fixture, preferences) == true)
+            check(servers.invoke(first) == listOf(newerHost))
+        } finally {
+            HostTransport.configure(targetContext.getSharedPreferences("omaremote", 0))
+            targetContext.deleteSharedPreferences(directory.name)
+            directory.deleteRecursively()
+        }
+    }
+
     override fun onStart() {
         val result = Bundle()
         try {
             check(Build.HARDWARE in setOf("ranchu", "goldfish") && Build.PRODUCT.startsWith("sdk")) { "Emulator required" }
             check(arguments.getString("fixture") == "loopback") { "Explicit loopback fixture required" }
+            if (arguments.getString("mode") == "backup-pipe") {
+                val (reader, writer) = android.os.ParcelFileDescriptor.createPipe()
+                writer.use {
+                    val reading = java.util.concurrent.CountDownLatch(1)
+                    val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+                    val restore = java.util.concurrent.FutureTask {
+                        readBackupDescriptor(reader) {
+                            reading.countDown()
+                            if (cancelled.get()) throw java.util.concurrent.CancellationException()
+                        }
+                    }
+                    Thread(restore, "backup-pipe-test").apply { isDaemon = true; start() }
+                    check(reading.await(2, java.util.concurrent.TimeUnit.SECONDS))
+                    Thread.sleep(200)
+                    check(!restore.isDone) { "Open pipe returned before cancellation" }
+                    cancelled.set(true)
+                    val outcome = runCatching { restore.get(2, java.util.concurrent.TimeUnit.SECONDS) }
+                    check(outcome.exceptionOrNull()?.cause is java.util.concurrent.CancellationException) {
+                        "Restore did not cancel while the provider held the pipe open"
+                    }
+                }
+                val payload = byteArrayOf(1, 2, 3)
+                for (failed in listOf(false, true)) {
+                    val (reliableReader, reliableWriter) = android.os.ParcelFileDescriptor.createReliablePipe()
+                    reliableReader.use {
+                        reliableWriter.use {
+                            check(android.system.Os.write(reliableWriter.fileDescriptor, payload, 0, payload.size) == payload.size)
+                            if (failed) reliableWriter.closeWithError("Test provider failure")
+                        }
+                        val restore = runCatching { readBackupDescriptor(reliableReader) {} }
+                        if (failed) {
+                            check(restore.exceptionOrNull() is java.io.IOException) {
+                                "Backup read accepted data after a provider error"
+                            }
+                        } else {
+                            check(restore.getOrThrow().contentEquals(payload))
+                        }
+                    }
+                }
+                val (blockedReader, blockedWriter) = android.os.ParcelFileDescriptor.createPipe()
+                blockedReader.use {
+                    val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+                    val export = java.util.concurrent.FutureTask {
+                        writeBackupDescriptor(blockedWriter, ByteArray(MAX_BACKUP_BYTES)) {
+                            if (cancelled.get()) throw java.util.concurrent.CancellationException()
+                        }
+                    }
+                    Thread(export, "backup-export-pipe-test").apply { isDaemon = true; start() }
+                    val poll = android.system.StructPollfd().apply {
+                        fd = blockedReader.fileDescriptor
+                        events = android.system.OsConstants.POLLIN.toShort()
+                    }
+                    check(android.system.Os.poll(arrayOf(poll), 2_000) == 1)
+                    // Withhold reads after observing a partial write.
+                    check(!export.isDone)
+                    cancelled.set(true)
+                    val outcome = runCatching { export.get(2, java.util.concurrent.TimeUnit.SECONDS) }
+                    check(outcome.exceptionOrNull()?.cause is java.util.concurrent.CancellationException)
+                }
+                val (retryReader, retryWriter) = android.os.ParcelFileDescriptor.createPipe()
+                retryReader.use {
+                    writeBackupDescriptor(retryWriter, payload) {}
+                    check(readBackupDescriptor(retryReader) {}.contentEquals(payload))
+                }
+                result.putString("stream", "Backup pipe read and write cancellation, terminal status, and retry passed")
+                finish(Activity.RESULT_OK, result)
+                return
+            }
+            if (arguments.getString("mode") == "stale-library") {
+                checkStaleLibraryWrites()
+                result.putString("library", "Stale library save was rejected and reload preserved the newer host")
+                finish(Activity.RESULT_OK, result)
+                return
+            }
+            if (arguments.getString("mode") == "malformed-library") {
+                val preferences = targetContext.getSharedPreferences("omaremote", 0)
+                val keys = listOf("credential_count", "credential_storage_version")
+                val previous = preferences.all.filterKeys { it in keys }
+                try {
+                    check(preferences.edit().putInt(keys[0], 1).putString(keys[1], "invalid version").commit())
+                    uiAutomation
+                    val activity = startActivitySync(Intent(targetContext, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+                    try {
+                        waitUntil { findNode { it.text?.toString() == "Saved connections need attention" } != null }
+                        check(preferences.getString(keys[1], null) == "invalid version")
+                        check(preferences.getInt(keys[0], 0) == 1)
+                    } finally {
+                        runOnMainSync { activity.finish() }
+                    }
+                } finally {
+                    val editor = preferences.edit()
+                    for (key in keys) when (val value = previous[key]) {
+                        is String -> editor.putString(key, value)
+                        is Int -> editor.putInt(key, value)
+                        null -> editor.remove(key)
+                        else -> error("Unexpected fixture metadata type")
+                    }
+                    check(editor.commit())
+                }
+                result.putString("stream", "Malformed library recovery passed")
+                finish(Activity.RESULT_OK, result)
+                return
+            }
             pin = normalizedFingerprint(arguments.getString("pin").orEmpty())
             check(pin.length == 64 && pin.all { it in '0'..'9' || it in 'a'..'f' }) { "Fixture pin required" }
             if (arguments.getString("mode") in setOf("webrtc", "webrtc-host")) {
@@ -1510,7 +1652,7 @@ class InputSmokeInstrumentation : Instrumentation() {
                 val control = if(realHost)org.json.JSONObject().put("id", ++requestId).put("path", "/input")
                     .put("body", org.json.JSONObject().put("type", "pointer").put("x", 10).put("y", 20).put("buttons", 0)).toString().toByteArray()
                     else "synthetic-control-ping".toByteArray()
-                receiver.sendControl(control) { }
+                receiver.sendControl(control, claim = { true }) { }
                 if(realHost && SystemClock.elapsedRealtime()-heartbeat >= 3000) {
                     val keepalive = connection("/session/heartbeat").apply { requestMethod="POST";doOutput=true }
                     try { keepalive.outputStream.use { it.write("{}".toByteArray()) }; check(keepalive.responseCode == 204) } finally { keepalive.disconnect() }
@@ -3733,12 +3875,12 @@ class InputSmokeInstrumentation : Instrumentation() {
             var failed = false
             runOnMainSync {
                 check(transfers.preview == expected)
-                transfers.apply({ false }, { error("Failed write was accepted") }, { failed = true })
+                transfers.apply({ _, _ -> false }, { error("Failed write was accepted") }, { failed = true })
             }
             idle()
             runOnMainSync {
                 check(failed && transfers.preview == expected && !transfers.applying)
-                transfers.apply({ value -> committed = value; true }, { check(it == expected) }, { error("Restore failed") })
+                transfers.apply({ value, _ -> committed = value; true }, { check(it == expected) }, { error("Restore failed") })
             }
             idle()
             runOnMainSync {

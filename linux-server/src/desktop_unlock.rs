@@ -95,7 +95,7 @@ pub fn request(state: &Path, username: &str, password: &str) -> io::Result<()> {
     {
         return Err(failure());
     }
-    let mut stream = UnixStream::connect(socket_path(state, false)?)?;
+    let mut stream = crate::connections::connect_local(&socket_path(state, false)?)?;
     verify_peer(&stream)?;
     let mut nonce_bytes = [0u8; 24];
     fs::File::open("/dev/urandom")?.read_exact(&mut nonce_bytes)?;

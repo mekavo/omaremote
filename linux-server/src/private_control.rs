@@ -80,7 +80,7 @@ fn context() -> io::Result<(PathBuf, libc::pid_t)> {
     crate::state_paths::validate_parent_chain(&path)?;
     let file = std::fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOCTTY)
         .open(&path)?;
     crate::state_paths::validate_public_file(&file, "untrusted private context helper")?;
     let mut child = Command::new("timeout")

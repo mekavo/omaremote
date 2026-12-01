@@ -30,8 +30,8 @@ def command(*args):
 
 
 def manager_environment():
-    wanted = {'WAYLAND_DISPLAY', 'HYPRLAND_INSTANCE_SIGNATURE', 'OMARCHY_PATH',
-              'XDG_SESSION_ID'}
+    required = {'WAYLAND_DISPLAY', 'HYPRLAND_INSTANCE_SIGNATURE', 'OMARCHY_PATH'}
+    wanted = required | {'XDG_SESSION_ID'}
     result = {}
     for line in command('systemctl', '--user', 'show-environment').splitlines():
         if line.partition('=')[0] not in wanted:
@@ -43,7 +43,7 @@ def manager_environment():
         if not value or len(value) > 4096 or any(ord(c) < 32 for c in value):
             raise NotReady('desktop_environment_invalid')
         result[key] = value
-    if not wanted.issubset(result):
+    if not required.issubset(result):
         raise NotReady('desktop_environment_pending')
     return result
 
@@ -116,7 +116,7 @@ def resolve_environment(inherited):
         raise NotReady('runtime_directory_untrusted')
     manager = manager_environment()
     session = active_session(uid)
-    if manager['XDG_SESSION_ID'] != session:
+    if manager.get('XDG_SESSION_ID', session) != session:
         raise NotReady('desktop_session_mismatch')
     signature = manager['HYPRLAND_INSTANCE_SIGNATURE']
     display = manager['WAYLAND_DISPLAY']
@@ -143,8 +143,11 @@ def resolve_environment(inherited):
     omarchy = trusted_path(omarchy, uid)
     for path in (omarchy / 'bin', omarchy / 'bin/omarchy-shell', omarchy / 'shell/shell.qml'):
         trusted_path(path, uid)
+    if active_session(uid) != session:
+        raise NotReady('desktop_session_mismatch')
     result = dict(inherited)
     result.update(manager)
+    result['XDG_SESSION_ID'] = session
     result['OMARCHY_PATH'] = str(omarchy)
     result['XDG_RUNTIME_DIR'] = str(runtime)
     # default.target often has a minimal PATH without Omarchy's helpers.

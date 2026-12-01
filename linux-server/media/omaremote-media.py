@@ -242,20 +242,35 @@ class LocalInput:
         require(len(self.lease) == 48 and all(c in '0123456789abcdef' for c in self.lease))
         self.connection = None
         self.last_used = 0
+        self.lock = threading.Lock()
+        self.closed = False
 
-    def close(self):
+    def _disconnect(self):
         if self.connection:
             self.connection.close()
         self.connection = None
 
+    def close(self):
+        with self.lock:
+            self.closed = True
+            self._disconnect()
+
     def apply(self, body):
+        with self.lock:
+            if self.closed:
+                return 503
+            return self._apply(body)
+
+    def _apply(self, body):
         # Never replay an input command after an ambiguous response loss.
         try:
             if time.monotonic() - self.last_used >= 4:
-                self.close()
+                self._disconnect()
             if self.connection is None:
                 connection = http.client.HTTPSConnection(self.host, self.port,
                     context=ssl._create_unverified_context(), timeout=2)
+                # Only explicit connect followed by pin verification may open a socket.
+                connection.auto_open = False
                 self.connection = connection
                 connection.connect()
                 # Authenticate the exact host image before sending any grant.
@@ -270,10 +285,10 @@ class LocalInput:
             status = response.status
             self.last_used = time.monotonic()
             if response.will_close:
-                self.close()
+                self._disconnect()
             return status
         except Exception:
-            self.close()
+            self._disconnect()
             return 503
 
 
@@ -314,6 +329,7 @@ class Worker:
         self.local_input = LocalInput(config)
         self.control_queue = InputQueue()
         self.last_id = 0
+        self.candidate_lock = threading.Lock()
         self.remote = False
         self.candidates = []
         self.answered = False
@@ -444,11 +460,12 @@ class Worker:
                 candidate = message.get('candidate')
                 require(isinstance(candidate, str) and len(candidate) <= 4096 and not any(c in candidate for c in '\r\n\0'))
                 if candidate:
-                    if self.remote:
-                        self.peer.emit('add-ice-candidate', message['line'], candidate)
-                    else:
-                        require(len(self.candidates) < 256)
-                        self.candidates.append((message['line'], candidate))
+                    with self.candidate_lock:
+                        if not self.remote:
+                            require(len(self.candidates) < 256)
+                            self.candidates.append((message['line'], candidate))
+                            return False
+                    self.peer.emit('add-ice-candidate', message['line'], candidate)
         except Exception:
             self.fail('signaling_invalid')
         return False
@@ -458,10 +475,11 @@ class Worker:
         if promise.wait() != Gst.PromiseResult.REPLIED or reply is not None and reply.has_field('error'):
             self.fail('answer_failed')
             return
-        self.remote = True
-        for line, candidate in self.candidates:
+        with self.candidate_lock:
+            self.remote = True
+            candidates, self.candidates = self.candidates, []
+        for line, candidate in candidates:
             self.peer.emit('add-ice-candidate', line, candidate)
-        self.candidates.clear()
 
     def acknowledge(self, request_id, status):
         if self.channel and self.channel.get_property('ready-state') == GstWebRTC.WebRTCDataChannelState.OPEN:

@@ -4,9 +4,9 @@ use serde_json::{json, Value};
 use std::{
     fs,
     io::{self, Read, Write},
-    os::unix::{fs::MetadataExt, net::UnixStream},
+    os::unix::fs::MetadataExt,
     path::Path,
-    sync::{Mutex, OnceLock},
+    sync::{Mutex, OnceLock, TryLockError},
     time::{Duration, Instant},
 };
 
@@ -14,12 +14,14 @@ pub enum LoginError {
     NotConfigured,
     Rejected,
     Busy,
+    InProgress,
     Unavailable,
 }
 struct Attempts {
     start: Instant,
     count: u8,
 }
+static BROKER_REQUEST: Mutex<()> = Mutex::new(());
 static ATTEMPTS: OnceLock<Mutex<Attempts>> = OnceLock::new();
 
 fn socket(state: &Path) -> io::Result<std::path::PathBuf> {
@@ -48,6 +50,12 @@ pub fn status(account_path: &Path) -> io::Result<Value> {
     )
 }
 pub fn login(account_path: &Path, username: &str, password: &str) -> Result<(), LoginError> {
+    // The broker handles one request at a time. Reject overlap before opening
+    // its socket, so the read deadline covers only this request's PAM work.
+    let _broker_request = BROKER_REQUEST.try_lock().map_err(|error| match error {
+        TryLockError::WouldBlock => LoginError::InProgress,
+        TryLockError::Poisoned(_) => LoginError::Unavailable,
+    })?;
     let gate = ATTEMPTS.get_or_init(|| {
         Mutex::new(Attempts {
             start: Instant::now(),
@@ -82,7 +90,8 @@ pub fn login(account_path: &Path, username: &str, password: &str) -> Result<(), 
             LoginError::Unavailable
         }
     })?;
-    let mut stream = UnixStream::connect(path).map_err(|_| LoginError::Unavailable)?;
+    let mut stream =
+        crate::connections::connect_local(&path).map_err(|_| LoginError::Unavailable)?;
     stream
         .set_read_timeout(Some(Duration::from_secs(10)))
         .map_err(|_| LoginError::Unavailable)?;
@@ -165,6 +174,15 @@ mod tests {
         });
         let account_path = root.join("account.json");
         assert_eq!(status(&account_path).unwrap()["method"], "linux-pam");
+        {
+            let _pending = BROKER_REQUEST.lock().unwrap();
+            for _ in 0..5 {
+                assert!(matches!(
+                    login(&account_path, &username, "synthetic fixture password"),
+                    Err(LoginError::InProgress)
+                ));
+            }
+        }
         assert!(login(&account_path, &username, "synthetic fixture password").is_ok());
         worker.join().unwrap();
         assert!(matches!(

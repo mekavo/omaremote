@@ -41,4 +41,18 @@ class FailedSessionCleanupTest {
         fence.retain("host","old");fence.retain("host","new")
         fence.confirm("host","old");assertEquals("new",fence.target("host"))
     }
+    @Test fun freshSignInBecomesAvailableWithoutConfirmingDisconnect() {
+        var now = 0L
+        val fence = FailedSessionCleanup<String, String> { now }
+        fence.retain("host", "old lease")
+        now = 59_999
+        fence.retain("host", "old lease")
+        assertEquals(1L, fence.remainingMillis("host"))
+        now++
+        assertEquals(0L, fence.remainingMillis("host"))
+        assertNull(fence.remainingMillis("other host"))
+        assertEquals("old lease", fence.target("host"))
+        fence.retain("host", "new lease")
+        assertEquals(60_000L, fence.remainingMillis("host"))
+    }
 }

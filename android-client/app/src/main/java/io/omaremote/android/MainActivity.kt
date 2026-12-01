@@ -58,6 +58,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.runtime.key
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.LazyColumn
@@ -182,6 +183,7 @@ private val OmaremoteBlue = Color(0xFF2D9CDB)
 private val OmaremoteInk = Color(0xFF0B1012)
 private val OmaremoteMist = Color(0xFFF2F5EF)
 private val LibraryStorageLock = Any()
+private var libraryModelGeneration = 0L
 @Volatile private var libraryStorageUncertain = false
 
 class MainActivity : ComponentActivity() {
@@ -259,19 +261,15 @@ private class OmaremoteState : ViewModel() {
     var needsLinuxSignIn by mutableStateOf(false)
     val backups = BackupTransfers()
 
+    private var libraryGeneration = 0L
+
     fun initialize(context: Context) {
         if (initialized) return
         val preferences = context.getSharedPreferences("omaremote", Context.MODE_PRIVATE)
-        val loaded = synchronized(LibraryStorageLock) { runCatching {
-            check(!libraryStorageUncertain && !libraryJournal(context).pending()) { "Library storage needs recovery" }
-            val hosts = loadServers(context, preferences)
-            val secrets = loadCredentials(context, preferences)
-            BackupArchive.validate(hosts, secrets)
-            hosts to secrets
-        } }
-        recoveryRequired = loaded.isFailure
-        servers = loaded.getOrNull()?.first ?: emptyList()
-        credentials = loaded.getOrNull()?.second ?: emptyList()
+        synchronized(LibraryStorageLock) {
+            ++libraryModelGeneration
+            reloadLibrary(context, preferences)
+        }
         darkTheme = preferences.getBoolean("dark_theme", false)
         lockOnExit = preferences.getBoolean("lock_on_exit", true)
         videoQuality = VideoQuality.fromSaved(preferences.getString("video_quality", null))
@@ -325,6 +323,57 @@ private class OmaremoteState : ViewModel() {
         disconnectSession(background = true)
     }
 
+    private fun reloadLibrary(context: Context, preferences: android.content.SharedPreferences) {
+        libraryGeneration = libraryModelGeneration
+        val library = runCatching {
+            check(!libraryStorageUncertain && !libraryJournal(context).pending())
+            val hosts = loadServers(context, preferences)
+            val secrets = loadCredentials(context, preferences)
+            BackupArchive.validate(hosts, secrets)
+            hosts to secrets
+        }.getOrNull()
+        recoveryRequired = library == null
+        servers = library?.first.orEmpty()
+        credentials = library?.second.orEmpty()
+    }
+
+    fun refreshLibraryIfStale(context: Context, preferences: android.content.SharedPreferences): Boolean =
+        synchronized(LibraryStorageLock) {
+            if (libraryGeneration == libraryModelGeneration) return@synchronized false
+            reloadLibrary(context, preferences)
+            true
+        }
+
+    fun saveCurrentLibrary(
+        context: Context,
+        preferences: android.content.SharedPreferences,
+        hosts: List<ServerProfile>,
+        secrets: List<CredentialProfile>,
+        allowRecovery: Boolean = false,
+    ): Boolean = synchronized(LibraryStorageLock) {
+        if (libraryGeneration != libraryModelGeneration) return@synchronized false
+        if (!allowRecovery && (libraryStorageUncertain || libraryJournal(context).pending())) {
+            recoveryRequired = true
+            return@synchronized false
+        }
+        saveLibrary(context, preferences, hosts, secrets).also { saved ->
+            if (saved) libraryGeneration = libraryModelGeneration
+        }
+    }
+
+    fun saveRestoredLibrary(
+        context: Context,
+        preferences: android.content.SharedPreferences,
+        restored: BackupLibrary,
+        cancellation: SerialWork.Cancellation,
+    ): Boolean = synchronized(LibraryStorageLock) {
+        cancellation.check()
+        if (libraryGeneration != libraryModelGeneration) return@synchronized false
+        saveLibrary(context, preferences, restored.first, restored.second).also { saved ->
+            if (saved) libraryGeneration = libraryModelGeneration
+        }
+    }
+
     fun disconnectSession(background: Boolean = false) {
         // Explicit disconnect revokes late recovery/login callbacks even while
         // the Activity remains visible. Old-lease cleanup must still complete.
@@ -370,10 +419,21 @@ private fun OmaremoteApp(context: Context, model: OmaremoteState) = with(model) 
             android.widget.Toast.makeText(context, "Finish or cancel the pending restore first.", android.widget.Toast.LENGTH_SHORT).show()
             return false
         }
-        val saved = runCatching { saveLibrary(context, preferences, hosts, secrets) }.getOrDefault(false)
+        val result = runCatching { saveCurrentLibrary(context, preferences, hosts, secrets) }
+        val saved = result.getOrDefault(false)
         if (libraryStorageUncertain) recoveryRequired = true
-        if (saved) { servers = hosts; credentials = secrets }
-        else android.widget.Toast.makeText(context, "Changes could not be saved. Check storage access and retry.", android.widget.Toast.LENGTH_LONG).show()
+        if (saved) {
+            servers = hosts
+            credentials = secrets
+        } else {
+            val message = if (refreshLibraryIfStale(context, preferences)) {
+                "Saved connections changed. Review the updated list and try again."
+            } else {
+                (result.exceptionOrNull() as? BackupSizeException)?.message
+                    ?: "Changes could not be saved. Check storage access and retry."
+            }
+            android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
+        }
         return saved
     }
     fun showSession(host:ServerProfile,token:String,signInBudget:SignInRefreshBudget,onSignInRequired:()->Unit) {
@@ -390,6 +450,14 @@ private fun OmaremoteApp(context: Context, model: OmaremoteState) = with(model) 
             { if(screen == Screen.SESSION && viewportSession === coordinator)realtime=it },
             requestedQuality=qualityForSession,
             isVisible={sessionVisible}, onBackgroundFailure={disconnectSession(background=true)},
+            onReconnectAfterCleanup={
+                if (viewportSession === coordinator && screen == Screen.SESSION && sessionVisible) {
+                    coordinator.close(); viewportSession = null
+                    frame = null; realtime = null; activeSessionToken = ""
+                    screen = Screen.SERVERS
+                    onSignInRequired()
+                }
+            },
             onReady={ video ->
                 if(viewportSession === coordinator && !detailsRequested) {
                     detailsRequested=true
@@ -407,18 +475,35 @@ private fun OmaremoteApp(context: Context, model: OmaremoteState) = with(model) 
             }
     }
 
-    fun authenticateAndConnect(host:ServerProfile,signInBudget:SignInRefreshBudget=SignInRefreshBudget()) {
+    fun authenticateAndConnect(host:ServerProfile,signInBudget:SignInRefreshBudget=SignInRefreshBudget(),freshSignInAfterTimeout:Boolean=false) {
         if(cleared || !sessionVisible)return
-        if(DesktopStream.needsCleanup(host.address,host.fingerprint)) {
+        if(!freshSignInAfterTimeout && DesktopStream.needsCleanup(host.address,host.fingerprint)) {
             registering=true;status="Checking previous session…"
             val recoveryAttempt=connectionAttempts.begin()
             DesktopStream.recoverCleanup(host.address,host.fingerprint) { result ->
                 if(!cleared && connectionAttempts.accepts(recoveryAttempt)) {
                     registering=false
-                    if(result.isSuccess)authenticateAndConnect(host,signInBudget)
-                    else status=if((result.exceptionOrNull() as? HostResponseFailure)?.status==426)
-                        "Host update required. Update Omaremote Host to confirm previous-session recovery, then Connect again."
-                    else "Disconnect unconfirmed. Open Omaremote Host to check recovery, then Connect again."
+                    if (!sessionVisible || servers.none { it == host }) return@recoverCleanup
+                    val remaining = DesktopStream.cleanupTimeRemaining(host.address, host.fingerprint)
+                    val canReconnect = screen == Screen.SERVERS &&
+                        credentials.any { it.id == host.credentialId && it.isLinuxLogin }
+                    when {
+                        result.isSuccess -> authenticateAndConnect(host, signInBudget)
+                        canReconnect && remaining == 0L ->
+                            // Keep the unresolved close. The host still enforces recovery and admission.
+                            authenticateAndConnect(host, signInBudget, freshSignInAfterTimeout = true)
+                        canReconnect && remaining != null -> {
+                            val delay = minOf(5_000L, remaining)
+                            status = "Reconnecting in ${(delay + 999) / 1_000}s…"
+                            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                                if (!cleared && sessionVisible && screen == Screen.SERVERS && !registering &&
+                                    connectionAttempts.accepts(recoveryAttempt) && servers.any { it == host }) {
+                                    authenticateAndConnect(host, signInBudget)
+                                }
+                            }, delay)
+                        }
+                        else -> status = "Couldn’t confirm the previous session ended. Check the connection and tap Connect to retry."
+                    }
                 }
             }
             return
@@ -434,6 +519,7 @@ private fun OmaremoteApp(context: Context, model: OmaremoteState) = with(model) 
             }
         }
         if(!login.isLinuxLogin) {
+            if (freshSignInAfterTimeout) return
             registering=false
             val token=deviceAuthorization(host,login)
             if(token!=null)showSession(host,token,signInBudget,signInRequired) else {editingServer=host;screen=Screen.ADD_SERVER;status="Enter your Linux credentials"}
@@ -468,7 +554,11 @@ private fun OmaremoteApp(context: Context, model: OmaremoteState) = with(model) 
                 // Reconnect only while the user is still viewing the server list.
                 status = if (result.isSuccess) "Disconnected"
                     else "Disconnect unconfirmed. Open Omaremote Host to check recovery before reconnecting."
-                if (result.isSuccess && screen == Screen.SERVERS && connectionAttempts.accepts(retryAttempt)) authenticateAndConnect(host)
+                if (screen == Screen.SERVERS && connectionAttempts.accepts(retryAttempt)) {
+                    // Retry was explicit. Let the connection flow reconcile an
+                    // unconfirmed close instead of requiring a second tap.
+                    authenticateAndConnect(host)
+                }
             }
         }
     }
@@ -525,8 +615,9 @@ private fun OmaremoteApp(context: Context, model: OmaremoteState) = with(model) 
         }
         if (recoveryRequired && screen != Screen.SETTINGS) {
             LibraryRecoveryScreen(onRestore = { screen = Screen.SETTINGS }, onReset = {
-                val saved = !backups.restoring && !registering && runCatching { saveLibrary(context, preferences, emptyList(), emptyList()) }.getOrDefault(false)
+                val saved = !backups.restoring && !registering && runCatching { saveCurrentLibrary(context, preferences, emptyList(), emptyList(), allowRecovery = true) }.getOrDefault(false)
                 if (saved) { servers = emptyList(); credentials = emptyList(); recoveryRequired = false }
+                else refreshLibraryIfStale(context, preferences)
                 saved
             })
         } else when (screen) {
@@ -641,9 +732,16 @@ private fun OmaremoteApp(context: Context, model: OmaremoteState) = with(model) 
                     darkTheme = enabled
                     preferences.edit().putBoolean("dark_theme", enabled).apply()
                 },
-                saveRestored = { restored -> saveLibrary(storageContext, preferences, restored.first, restored.second) },
-                onRestored = { restored -> servers = restored.first; credentials = restored.second; recoveryRequired = false },
-                onRestoreFailed = { if (libraryStorageUncertain) recoveryRequired = true },
+                saveRestored = { restored, cancellation -> saveRestoredLibrary(storageContext, preferences, restored, cancellation) },
+                onRestored = { restored ->
+                    if (!refreshLibraryIfStale(storageContext, preferences)) {
+                        servers = restored.first; credentials = restored.second; recoveryRequired = false
+                    }
+                },
+                onRestoreFailed = {
+                    refreshLibraryIfStale(storageContext, preferences)
+                    if (libraryStorageUncertain) recoveryRequired = true
+                },
                 onBack = { screen = Screen.SERVERS },
             )
         }
@@ -764,9 +862,11 @@ private fun ServerHome(
                 },
             ) { padding ->
                 BrandedScreenBackground(Modifier.fillMaxSize().padding(padding)) {
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                val columns = if (expanded) ((maxWidth - 56.dp + 16.dp) / 320.dp).toInt().coerceAtLeast(1) else 1
                 LazyVerticalGrid(
                     state = serverGridState,
-                    columns = if (expanded) GridCells.Adaptive(304.dp) else GridCells.Fixed(1),
+                    columns = GridCells.Fixed(columns),
                     modifier = Modifier.fillMaxSize(),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -814,24 +914,38 @@ private fun ServerHome(
                                 TextButton(shape = OmaremoteButtonShape, onClick = { query = ""; favoritesOnly = false }) { Text("Clear filters") }
                             }
                         }
-                        items(visibleServers.sortedByDescending { it.favorite }, key = { it.id },
-                            span = { GridItemSpan(if (servers.size == 1) maxLineSpan else 1) }) { profile ->
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-                            ServerCard(
-                                server = profile,
-                                featured = servers.size == 1,
-                                details = details[HostDetailsKey(profile.id,profile.address,profile.fingerprint)],
-                                sessionStatus = status.takeIf { profile.id == statusServerId && it != "Ready" },
-                                connectBusy = connectBusy,
-                                onConnect = { onConnect(profile) },
-                                onEdit = { onEdit(profile) },
-                                onFavorite = { onFavorite(profile) },
-                                onGroup = { grouping = profile },
-                                onDelete = { deleting = profile },
-                            )
+                        val featured = servers.size == 1
+                        val rowSize = if (featured) 1 else columns
+                        items(visibleServers.sortedByDescending { it.favorite }.chunked(rowSize),
+                            key = { it.first().id }, span = { GridItemSpan(maxLineSpan) }) { profiles ->
+                            Row(
+                                Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            ) {
+                                profiles.forEach { profile ->
+                                    key(profile.id) {
+                                        Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
+                                            ServerCard(
+                                                server = profile,
+                                                featured = featured,
+                                                details = details[HostDetailsKey(profile.id,profile.address,profile.fingerprint)],
+                                                sessionStatus = status.takeIf { profile.id == statusServerId && it != "Ready" },
+                                                connectBusy = connectBusy,
+                                                onConnect = { onConnect(profile) },
+                                                onEdit = { onEdit(profile) },
+                                                onFavorite = { onFavorite(profile) },
+                                                onGroup = { grouping = profile },
+                                                onDelete = { deleting = profile },
+                                                modifier = Modifier.fillMaxHeight(),
+                                            )
+                                        }
+                                    }
+                                }
+                                repeat(rowSize - profiles.size) { Spacer(Modifier.weight(1f)) }
                             }
                         }
                     }
+                }
                 }
                 }
             }
@@ -851,12 +965,13 @@ private fun ServerCard(
     onFavorite: () -> Unit,
     onGroup: () -> Unit,
     onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     var hostStatus by remember(server.id, server.address, server.fingerprint) { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     val largeText = LocalDensity.current.fontScale >= 1.3f
-    Surface(modifier = Modifier.widthIn(max = if(featured) 720.dp else 480.dp).fillMaxWidth(),
+    Surface(modifier = modifier.widthIn(max = if(featured) 720.dp else 480.dp).fillMaxWidth(),
         shape = RoundedCornerShape(20.dp), color = colors.surface,
         border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .65f))) {
         Column(Modifier.padding(if(featured) 24.dp else 20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -900,7 +1015,9 @@ private fun ServerCard(
                 sessionStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
                 hostStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
             }
-            HostDetailsSummary(details, server.fingerprint.isNotBlank())
+            Column(Modifier.weight(1f)) {
+                HostDetailsSummary(details, server.fingerprint.isNotBlank())
+            }
             if (largeText) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SharedConsoleSummary()
@@ -979,9 +1096,13 @@ private fun AddServerScreen(existing: ServerProfile?, credentials: List<Credenti
     fun save() {
         val reused=if(newLogin)credentials.firstOrNull { it.isLinuxLogin && it.username==username.trim() && it.secret==password } else null
         val login=if(newLogin && reused==null)CredentialProfile(UUID.randomUUID().toString(),username.trim(),password,username.trim()) else null
-        val unchanged=existing?.address==normalizeAddress(address)
+        val normalized = runCatching { validatedHostAuthority(normalizeAddress(address)) }.getOrElse {
+            error = "Enter a valid IP address or host name."
+            return
+        }
+        val unchanged = existing?.address?.let(::normalizeAddress) == normalized
         val chosen=login?.id?:reused?.id?:credentialId
-        val host=ServerProfile(existing?.id?:UUID.randomUUID().toString(),name.trim(),normalizeAddress(address),chosen,existing?.favorite?:false,existing?.group.orEmpty(),if(unchanged)existing?.fingerprint.orEmpty() else "",if(unchanged && existing?.credentialId==chosen)existing?.deviceToken.orEmpty() else "")
+        val host=ServerProfile(existing?.id?:UUID.randomUUID().toString(),name.trim(),normalized,chosen,existing?.favorite?:false,existing?.group.orEmpty(),if(unchanged)existing?.fingerprint.orEmpty() else "",if(unchanged && existing?.credentialId==chosen)existing?.deviceToken.orEmpty() else "")
         if(onSaved(host,login))password="" else error="Changes could not be saved. Check storage and retry."
     }
     Scaffold(topBar={TopAppBar(title={Text(if(existing==null)"Add host" else "Edit host")},navigationIcon={TextButton(shape = OmaremoteButtonShape, onClick=onBack){Text("Back")}},actions={TextButton(shape = OmaremoteButtonShape, onClick={save()},enabled=ready){Text(if(requireLinuxSignIn)"Save & connect" else "Save")}})}) { padding ->
@@ -1075,7 +1196,8 @@ private fun SessionScreen(
     }
     var frameSize by remember { mutableStateOf(IntSize.Zero) }
     var remoteText by remember { mutableStateOf("") }
-    var sendingText by remember { mutableStateOf(false) }
+    var textSubmission by remember { mutableStateOf<Any?>(null) }
+    val sendingText = textSubmission != null
     var textDeliveryError by remember { mutableStateOf<String?>(null) }
     var clipboardBusy by remember { mutableStateOf(false) }
     var showPanel by remember { mutableStateOf(false) }
@@ -1115,7 +1237,10 @@ private fun SessionScreen(
     val hostCursor = realtime?.cursorPosition
     val hostCursorRevision = realtime?.cursorRevision
     LaunchedEffect(activeBinding) {
-        if(sendingText) { sendingText=false; textDeliveryError="Desktop changed before text delivery was confirmed. Check it before resending." }
+        if (textSubmission != null) {
+            textSubmission = null
+            textDeliveryError = "Desktop changed before text delivery was confirmed. Check it before resending."
+        }
         clipboardBusy=false
         showMoveWindow=false
     }
@@ -1603,11 +1728,16 @@ private fun SessionScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     onClick = {
                                         server?.let { selected ->
+                                            val binding = activeBinding ?: return@let
                                             val submitted = remoteText
-                                            sendingText = true
+                                            val submission = Any()
+                                            textSubmission = submission
                                             textDeliveryError = null
-                                            sendText(selected.address, token, submitted) { result ->
-                                                sendingText = false
+                                            sendText(selected.address, token, submitted, binding) { result ->
+                                                if (textSubmission !== submission ||
+                                                    DesktopStream.bindingFor(selected.address, token) != binding
+                                                ) return@sendText
+                                                textSubmission = null
                                                 if (result.isSuccess) {
                                                     if (remoteText == submitted) remoteText = ""
                                                 } else {
@@ -1787,7 +1917,7 @@ private fun SettingsScreen(
     canRestore: Boolean = true,
     transfers: BackupTransfers,
     onThemeChange: (Boolean) -> Unit,
-    saveRestored: (BackupLibrary) -> Boolean,
+    saveRestored: (BackupLibrary, SerialWork.Cancellation) -> Boolean,
     onRestored: (BackupLibrary) -> Unit,
     onRestoreFailed: () -> Unit,
     onBack: () -> Unit,
@@ -1992,17 +2122,20 @@ private fun libraryJournal(context: Context) = LibraryJournal(context.filesDir) 
 
 private fun saveLibrary(context: Context, preferences: android.content.SharedPreferences, servers: List<ServerProfile>, credentials: List<CredentialProfile>): Boolean = synchronized(LibraryStorageLock) {
     BackupArchive.validate(servers, credentials)
+    BackupArchive.validateExportSize(servers, credentials)
     fun libraryKey(key: String) = key.startsWith("server_") || key.startsWith("credential_") || key.startsWith("host_pin_")
     val previous = preferences.all.filterKeys(::libraryKey)
     val editor = preferences.edit()
     stageCredentials(context, preferences, editor, credentials)
     stageServers(context, preferences, editor, servers)
     val journal = libraryJournal(context)
+    val recoveryWasPending = libraryStorageUncertain || journal.pending()
     libraryStorageUncertain = true
-    journal.begin()
+    if (!journal.pending()) journal.begin()
     if (editor.commit()) {
         journal.complete()
         libraryStorageUncertain = false
+        ++libraryModelGeneration
         return@synchronized true
     }
     // SharedPreferences changes its memory map before a disk commit finishes.
@@ -2019,7 +2152,10 @@ private fun saveLibrary(context: Context, preferences: android.content.SharedPre
             is Set<*> -> rollback.putStringSet(key, value.filterIsInstance<String>().toSet())
         }
     }
-    if (rollback.commit()) { journal.complete(); libraryStorageUncertain = false }
+    if (rollback.commit() && !recoveryWasPending) {
+        journal.complete()
+        libraryStorageUncertain = false
+    }
     false
 }
 
@@ -2027,9 +2163,12 @@ private fun migrateLegacyProfiles(context: Context, preferences: android.content
     synchronized(LibraryStorageLock) {
         // Recovery must precede all ordinary writes, including startup migration.
         if (libraryStorageUncertain || libraryJournal(context).pending()) return
-        if (preferences.contains("credential_count") &&
-            (preferences.getInt("credential_storage_version", 1) >= 2 || preferences.getInt("credential_count", 0) == 0)) return
         val migrated = runCatching {
+            if (preferences.contains("credential_count")) {
+                val version = preferences.getInt("credential_storage_version", 1)
+                val count = preferences.getInt("credential_count", 0)
+                if (version >= 2 || count == 0) return
+            }
             val credentials = loadCredentials(context, preferences)
             if (credentials.isEmpty()) return // Do not replace unreadable legacy data.
             val servers = loadServers(context, preferences)
@@ -2065,11 +2204,18 @@ private fun loginHost(address: String, username: String, password: String, finge
             }
             try {
                 if(!stillAccepted())return@Thread
+                try {
+                    connection.connect()
+                } catch (error: java.io.IOException) {
+                    if (attempt < 2 && connectionProblem(error, ConnectionStage.SIGN_IN).retryable) continue
+                    throw error
+                }
+                if(!stillAccepted())return@Thread
                 connection.outputStream.use { it.write(org.json.JSONObject().put("username", username).put("password",password).put("device_name", android.os.Build.MODEL.take(128)).put("device_token",previousToken).toString().toByteArray()) }
                 val status = connection.responseCode
                 if (status != HttpURLConnection.HTTP_OK) {
                     val code=responseErrorCode(connection)
-                    if(status==409 && code=="session_recovering" && attempt<2)continue
+                    if (status == 409 && code in setOf("session_recovering", "login_in_progress") && attempt < 2) continue
                     deliver(null, connectionHttpProblem(status,ConnectionStage.SIGN_IN,code).message)
                 } else {
                     val response = connection.inputStream.use(::readRegistrationBody)
@@ -2093,12 +2239,15 @@ private fun loginHost(address: String, username: String, password: String, finge
 }
 
 private fun startDesktopSession(context:Context,address:String,token:String,fingerprint:String,signInBudget:SignInRefreshBudget,onSignInRequired:()->Unit,onVideo:(RealtimeDesktop?)->Unit,
-    requestedQuality:VideoQuality=VideoQuality.AUTOMATIC,isVisible:()->Boolean,onBackgroundFailure:()->Unit,onReady:(RealtimeDesktop)->Unit={},onResult:(String,Bitmap?)->Unit) {
+    requestedQuality:VideoQuality=VideoQuality.AUTOMATIC,isVisible:()->Boolean,onBackgroundFailure:()->Unit,
+    onReconnectAfterCleanup: (() -> Unit)? = null, onReady:(RealtimeDesktop)->Unit={},onResult:(String,Bitmap?)->Unit) {
     val lockOnDisconnect=context.getSharedPreferences("omaremote",Context.MODE_PRIVATE).getBoolean("lock_on_exit",true)
     val generation=DesktopStream.begin(address,token,fingerprint,null,
         lockOnExit=lockOnDisconnect)
     val handler=android.os.Handler(android.os.Looper.getMainLooper())
     var failures=0
+    var liveReconnectDeadline: Long? = null
+    var hasConnected = false
     var uncertainStartup=false
     val automaticQuality=AutomaticVideoQuality(requestedQuality)
     fun launch() {
@@ -2111,7 +2260,7 @@ private fun startDesktopSession(context:Context,address:String,token:String,fing
             onStartupTicket={ ticket -> DesktopStream.setStartupTicket(generation, ticket) },
             onLease={ id -> DesktopStream.setLease(generation,id).also { if(it)signInBudget.acceptedLease(id) } },
             onSurface={video -> if(DesktopStream.isCurrent(generation))onVideo(video)},
-            onReady={ video -> if(DesktopStream.isCurrent(generation)) {signInBudget.connected();if(connectedAt==0L)connectedAt=android.os.SystemClock.elapsedRealtime();onVideo(video);onResult("Live desktop connected",null);onReady(video)} },
+            onReady={ video -> if(DesktopStream.isCurrent(generation)) {signInBudget.connected();hasConnected=true;liveReconnectDeadline=null;if(connectedAt==0L)connectedAt=android.os.SystemClock.elapsedRealtime();onVideo(video);onResult("Live desktop connected",null);onReady(video)} },
             onInterrupted={if(DesktopStream.isCurrent(generation))onResult("Reconnecting…",null)},
             onFailure={error ->
                 if(DesktopStream.isCurrent(generation) && !DesktopStream.isClosing()) {
@@ -2122,8 +2271,15 @@ private fun startDesktopSession(context:Context,address:String,token:String,fing
                     }
                     if (!isVisible()) { onBackgroundFailure(); return@RealtimeDesktop }
                     if (ticketPending) {
-                        onResult("Disconnect unconfirmed. Retry to check host cleanup.", null)
-                        DesktopStream.stopWithExitPolicy()
+                        if (hasConnected && onReconnectAfterCleanup != null) {
+                            onResult("Reconnecting…", null)
+                            DesktopStream.disconnectWithExitPolicy {
+                                if (isVisible()) onReconnectAfterCleanup()
+                            }
+                        } else {
+                            onResult("Disconnect unconfirmed. Retry to check host cleanup.", null)
+                            DesktopStream.stopWithExitPolicy()
+                        }
                         return@RealtimeDesktop
                     }
                     onVideo(null)
@@ -2142,10 +2298,15 @@ private fun startDesktopSession(context:Context,address:String,token:String,fing
                         val problem=connectionProblem(error,ConnectionStage.DESKTOP)
                         if(connectedAt>0 && android.os.SystemClock.elapsedRealtime()-connectedAt>=10000)failures=0
                         failures++
-                        if(problem.retryable && failures<3) {
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        val deadline = liveReconnectDeadline ?: (now + 30_000L).also {
+                            if (hasConnected) liveReconnectDeadline = it
+                        }
+                        val retry = if (hasConnected) now < deadline else failures < 3
+                        if(problem.retryable && retry) {
                             DesktopStream.clearLease(generation)
                             onResult("Reconnecting…",null)
-                            handler.postDelayed({launch()},1000)
+                            handler.postDelayed({launch()}, if (hasConnected) minOf(3_000L, deadline - now) else 1_000L)
                         } else {onResult(problem.message,null);DesktopStream.stopWithExitPolicy()}
                     }
                 }
@@ -2239,8 +2400,11 @@ private fun startFrameLoop(address: String, token: String, fingerprint: String, 
                 val problem=connectionProblem(error,ConnectionStage.DESKTOP)
                 consecutiveFailures++
                 if(!problem.retryable || consecutiveFailures>=3) {
-                    onResultOnMain(problem.message + if(consecutiveFailures>=3)" Three connection attempts failed." else "") {
-                        if(DesktopStream.isCurrent(generation)) { onResult(it,null);DesktopStream.stopWithExitPolicy() }
+                    handler.post {
+                        if (DesktopStream.isCurrent(generation)) {
+                            onResult(problem.message + if (consecutiveFailures >= 3) " Three connection attempts failed." else "", null)
+                            DesktopStream.stopWithExitPolicy()
+                        }
                     }
                     return@Thread
                 }
@@ -2275,23 +2439,43 @@ private fun sendMove(address: String, token: String, dx: Int, dy: Int, binding: 
 
 private fun sendButton(address: String, token: String, button: String) = postJson(address, token, "/input", "{\"type\":\"button\",\"button\":\"$button\"}")
 
-private fun sendPointer(address: String, token: String, packet: PointerPacket, binding: ControlBinding) =
-    ControlRequests.submit(ControlRequest(address, token, "/input", "", binding.fingerprint, binding.sessionId, pointer = packet))
+private fun sendPointer(address: String, token: String, packet: PointerPacket, binding: ControlBinding) {
+    val onComplete: ((Result<Unit>) -> Unit)? = if (packet.motionOnly) null else {
+        { result -> recoverFailedPointerTransition(address, token, binding, result) }
+    }
+    ControlRequests.submit(ControlRequest(address, token, "/input", "", binding.fingerprint, binding.sessionId,
+        onComplete = onComplete, pointer = packet))
+}
+
+private const val RELEASE_POINTER_BUTTONS = "{\"type\":\"release-buttons\"}"
+
+private fun recoverFailedPointerTransition(address: String, token: String, binding: ControlBinding, result: Result<Unit>) {
+    if (result.isFailure && DesktopStream.bindingFor(address, token) == binding) {
+        DesktopStream.stopWithExitPolicy()
+        ControlRequests.reportFailure()
+    }
+}
 
 private fun releasePointerButtons(address: String, token: String, binding: ControlBinding) =
-    postJson(address, token, "/input", "{\"type\":\"release-buttons\"}", binding, onComplete = { result ->
-        if (result.isFailure && DesktopStream.bindingFor(address, token) == binding) ControlRequests.reportFailure()
+    postJson(address, token, "/input", RELEASE_POINTER_BUTTONS, binding, onComplete = { result ->
+        recoverFailedPointerTransition(address, token, binding, result)
     })
 
 private fun sendScroll(address: String, token: String, amount: Int, binding: ControlBinding) =
     postJson(address, token, "/input", "{\"type\":\"scroll\",\"amount\":$amount}", binding)
 
-private fun sendText(address: String, token: String, text: String, onComplete: ((Result<Unit>) -> Unit)? = null) {
+private fun sendText(
+    address: String,
+    token: String,
+    text: String,
+    binding: ControlBinding? = DesktopStream.bindingFor(address, token),
+    onComplete: ((Result<Unit>) -> Unit)? = null,
+) {
     if (!validRemoteText(text)) {
         if (onComplete != null) onComplete(Result.failure(IllegalArgumentException("Invalid remote text"))) else ControlRequests.reportFailure()
         return
     }
-    postJson(address, token, "/input", org.json.JSONObject().put("type", "text").put("text", text).toString(), onComplete = onComplete)
+    postJson(address, token, "/input", org.json.JSONObject().put("type", "text").put("text", text).toString(), binding, onComplete)
 }
 
 private fun sendKey(
@@ -2321,17 +2505,32 @@ private data class ControlRequest(val address: String, val token: String, val pa
 
 private object ControlRequests {
     private val transport = ControlTransport()
+    private val inputRoute = LeaseInputRoute<ControlBinding>()
     private val queue = OrderedInputQueue<ControlRequest>(merge = { first, second ->
-        if (first.dx != null && second.dx != null && first.address == second.address && first.token == second.token && first.fingerprint == second.fingerprint && first.sessionId == second.sessionId) {
-            first.copy(dx = (first.dx + second.dx).coerceIn(-32768, 32768), dy = ((first.dy ?: 0) + (second.dy ?: 0)).coerceIn(-32768, 32768))
-        } else if (first.pointer != null && second.pointer != null && first.address == second.address && first.token == second.token && first.fingerprint == second.fingerprint && first.sessionId == second.sessionId) {
+        // Relative deltas must remain separate for compositor edge clamping and acceleration.
+        if (first.pointer != null && second.pointer != null && first.address == second.address && first.token == second.token && first.fingerprint == second.fingerprint && first.sessionId == second.sessionId) {
             mergePointerMotion(first.pointer, second.pointer)?.let { first.copy(pointer = it) }
         } else null
-    }, onDiscard = { request -> complete(request, Result.failure(java.util.concurrent.CancellationException("Session changed"))) }) delivery@ { request ->
-        if(request.path!="/session/close" && DesktopStream.bindingFor(request.address,request.token)!=ControlBinding(request.fingerprint,request.sessionId)) {
+    }, onDiscard = { request -> complete(request, Result.failure(java.util.concurrent.CancellationException("Input request discarded"))) },
+        essential = { it.path == "/session/close" || it.body == RELEASE_POINTER_BUTTONS || it.pointer?.motionOnly == false },
+    ) delivery@ { request ->
+        val binding = ControlBinding(request.fingerprint, request.sessionId)
+        if(request.path!="/session/close" && DesktopStream.bindingFor(request.address,request.token)!=binding) {
             complete(request,Result.failure(java.util.concurrent.CancellationException("Session changed")));return@delivery
         }
         val realtime=if(request.path == "/input")DesktopStream.realtimeFor(request.address,request.token,request.sessionId) else null
+        if (request.path == "/input" && !inputRoute.accepts(binding, realtime?.inputRouteIdentity ?: transport)) {
+            // In-flight input from the former channel may still reach the host.
+            // Close the lease so host recovery can release any held buttons.
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                if (DesktopStream.bindingFor(request.address, request.token) == binding) {
+                    DesktopStream.stopWithExitPolicy()
+                    reportFailure()
+                }
+            }
+            complete(request, Result.failure(java.util.concurrent.CancellationException("Input transport changed")))
+            return@delivery
+        }
         val body=if(request.pointer!=null) "{\"type\":\"pointer\",\"x\":${request.pointer.x},\"y\":${request.pointer.y},\"buttons\":${request.pointer.buttons}}"
             else if(request.dx!=null)"{\"type\":\"move\",\"dx\":${request.dx},\"dy\":${request.dy}}" else request.body
         if(realtime!=null) { realtime.input(body) { complete(request,it) };return@delivery }
@@ -2396,9 +2595,12 @@ private object DesktopStream {
     private var retiringRealtime: RealtimeDesktop? = null
     private var retiringTarget: Target? = null
     private data class HostKey(val address:String,val fingerprint:String)
-    private val failedCleanup = FailedSessionCleanup<HostKey,Target>()
+    private val failedCleanup = FailedSessionCleanup<HostKey,Target>(android.os.SystemClock::elapsedRealtime)
     private fun hostKey(address:String,fingerprint:String)=HostKey(normalizeAddress(address),normalizedFingerprint(fingerprint))
     @Synchronized fun needsCleanup(address:String,fingerprint:String)=failedCleanup.target(hostKey(address,fingerprint))!=null
+    @Synchronized fun cleanupTimeRemaining(address: String, fingerprint: String) =
+        failedCleanup.remainingMillis(hostKey(address, fingerprint))
+
     fun recoverCleanup(address:String,fingerprint:String,onComplete:(Result<Unit>)->Unit) {
         val key=hostKey(address,fingerprint)
         val pending=synchronized(this) {failedCleanup.target(key)} ?: return onComplete(Result.success(Unit))
@@ -2424,7 +2626,7 @@ private object DesktopStream {
                     cancelStartupTicket(normalizeAddress(pending.address), pending.fingerprint, pending.token, ticket)
                 }
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    if (result.isSuccess) closeAcceptedLease() else finish(result)
+                    if (canCloseAcceptedLeaseAfterCancellation(result, id)) closeAcceptedLease() else finish(result)
                 }
             }, "omaremote-startup-cancel").apply { isDaemon = true; start() }
             id != null -> closeAcceptedLease()
@@ -2589,9 +2791,14 @@ private object DesktopStream {
                     finishDisconnect(closingGeneration, result)
                 }
             } else {
-                val uncertain=target!=null
-                val outcome=if(uncertain)Result.failure(java.io.IOException("Host session cleanup was not confirmed"))
-                    else closeCallbacks.lastOutcome() ?: Result.success(Unit)
+                // The frame worker must attach under this same lock before it
+                // can dispatch. If disconnect wins, attach will reject the old generation.
+                val outcome = when {
+                    target == null -> closeCallbacks.lastOutcome() ?: Result.success(Unit)
+                    unknownStartup || connection != null ->
+                        Result.failure(java.io.IOException("Host session cleanup was not confirmed"))
+                    else -> Result.success(Unit)
+                }
                 target?.let { current ->
                     failedCleanup.complete(hostKey(current.address,current.fingerprint),current,outcome)
                 }
@@ -2617,7 +2824,7 @@ private object DesktopStream {
         val pending = realtime
         if (pending != null && startupTicketNeedsCleanup(closingGeneration)) {
             pending.cancelPending(lock) { result ->
-                if (result.isSuccess) closeAcceptedLease() else finishDisconnect(closingGeneration, result)
+                if (canCloseAcceptedLeaseAfterCancellation(result, id)) closeAcceptedLease() else finishDisconnect(closingGeneration, result)
             }
         } else closeAcceptedLease()
     }
@@ -2651,12 +2858,6 @@ private object DesktopStream {
         // blocked reader, so it must not hold up the UI or the control queue.
         Thread({ connection.disconnect() }, "omaremote-stream-close").apply { isDaemon = true; start() }
     }
-}
-
-private fun normalizeAddress(address: String): String {
-    val normalized = address.trim().removePrefix("http://").removePrefix("https://").removeSuffix("/")
-    val host = if (normalized.startsWith("[") && normalized.contains("]")) normalized.substringBefore("]") + "]" else if (normalized.count { it == ':' } == 1) normalized.substringBefore(":") else normalized
-    return "$host:47991"
 }
 
 internal object SecureTokenStore {

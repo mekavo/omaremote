@@ -162,8 +162,13 @@ Item {
             property string buffer: ""
             property string nonce: ""
             property bool received: false
-            Component.onCompleted: { adapter.connections++; if (adapter.connections > 4 || !adapter.socketReady) connected = false }
-            Component.onDestruction: { adapter.connections-- }
+            property bool admitted: false
+            function releaseSlot() {
+                if (!client.admitted) return
+                client.admitted = false
+                adapter.connections--
+            }
+            Component.onDestruction: releaseSlot()
             function reply(ok, reason, close) {
                 if (!connected) return
                 write(JSON.stringify({protocol:2,nonce:nonce,ok:ok,state:ok ? "authenticated-locked" : "rejected",error:reason}) + "\n")
@@ -175,14 +180,35 @@ Item {
                 if (adapter.pending === client) adapter.clear(reason)
                 else reply(false, reason, true)
             }
-            onConnectionStateChanged: { if (!connected && adapter.pending === client) adapter.clear("cancelled") }
+            onConnectionStateChanged: {
+                if (client.connected) {
+                    if (!client.admitted) {
+                        if (!adapter.socketReady || adapter.connections >= 4) {
+                            client.connected = false
+                            return
+                        }
+                        client.admitted = true
+                        adapter.connections++
+                    }
+                    return
+                }
+                client.releaseSlot()
+                client.buffer = ""
+                if (adapter.pending === client) {
+                    adapter.clear("cancelled")
+                }
+            }
             property Timer requestTimer: Timer {
-                interval: 2000; running: client.connected && !client.received
+                interval: 2000; running: client.admitted && client.connected && !client.received
                 onTriggered: client.reject("incomplete")
             }
             parser: SplitParser {
                 splitMarker: ""
                 onRead: function(data) {
+                    if (!client.admitted || !client.connected || !adapter.socketReady) {
+                        client.connected = false
+                        return
+                    }
                     if (client.received || !/^[\x00-\x7f]*$/.test(data) || client.buffer.length + data.length > 4096) {client.reject("invalid");return}
                     client.buffer += data
                     var end = client.buffer.indexOf("\n")

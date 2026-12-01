@@ -3,7 +3,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -117,7 +117,11 @@ fn select() -> io::Result<Identity> {
             "exactly one active local Wayland session is required",
         ));
     }
-    Ok(candidates.into_iter().next().unwrap())
+    let candidate = candidates.into_iter().next().unwrap();
+    if inspect(&candidate.session, true)? != candidate {
+        return Err(failure("active login session changed during selection"));
+    }
+    Ok(candidate)
 }
 
 /// Validate that exactly one active local Wayland session is selectable.
@@ -126,11 +130,23 @@ pub fn check_active() -> io::Result<()> {
     select().map(|_| ())
 }
 
+fn policy_guard(path: &Path) -> PathBuf {
+    path.with_extension("policy-pending")
+}
+
+fn policy_update_pending(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(policy_guard(path)) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 fn read(path: &Path) -> io::Result<Option<Marker>> {
     state_paths::validate_parent_chain(path)?;
     let file = match OpenOptions::new()
         .read(true)
-        .custom_flags(NOFOLLOW)
+        .custom_flags(NOFOLLOW | libc::O_NONBLOCK)
         .open(path)
     {
         Ok(file) => file,
@@ -167,7 +183,7 @@ fn read(path: &Path) -> io::Result<Option<Marker>> {
     };
     Ok(Some(Marker {
         identity,
-        lock_on_disconnect,
+        lock_on_disconnect: lock_on_disconnect || policy_update_pending(path)?,
         policy_valid,
     }))
 }
@@ -201,11 +217,11 @@ pub fn mark_with_policy(path: &Path, lock_on_disconnect: bool) -> io::Result<()>
         if !previous.policy_valid {
             return Err(failure("invalid active-session lock policy"));
         }
-        if inspect(&previous.identity.session, false)? != previous.identity {
-            return Err(failure("active-session identity changed"));
-        }
         if previous.lock_on_disconnect != lock_on_disconnect {
             return replace_policy(path, lock_on_disconnect);
+        }
+        if select()? != previous.identity {
+            return Err(failure("active desktop changed; admission refused"));
         }
         return Ok(());
     }
@@ -280,7 +296,32 @@ fn replace_policy(path: &Path, lock_on_disconnect: bool) -> io::Result<()> {
     let parent = path
         .parent()
         .ok_or_else(|| failure("missing marker directory"))?;
-    let temporary = parent.join(format!(".active-session.{}.tmp", std::process::id()));
+    let directory = File::open(parent)?;
+    let guard = policy_guard(path);
+    // Persist a conservative recovery policy before publishing a replacement.
+    // A failed rename or sync leaves the guard in place until recovery.
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&guard)?
+        .sync_all()?;
+    directory.sync_all()?;
+    write_policy_marker(path, &previous.identity, lock_on_disconnect, &directory)?;
+    fs::remove_file(&guard)?;
+    if let Err(error) = directory.sync_all() {
+        eprintln!("lock policy guard removal was not synced; crash recovery may lock: {error}");
+    }
+    Ok(())
+}
+
+fn write_policy_marker(
+    path: &Path,
+    identity: &Identity,
+    lock_on_disconnect: bool,
+    directory: &File,
+) -> io::Result<()> {
+    let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
     let result = (|| {
         let mut file = OpenOptions::new()
             .write(true)
@@ -290,10 +331,10 @@ fn replace_policy(path: &Path, lock_on_disconnect: bool) -> io::Result<()> {
             .open(&temporary)?;
         file.write_all(
             serde_json::json!({
-                "session": previous.identity.session,
-                "uid": previous.identity.uid,
-                "timestamp": previous.identity.timestamp,
-                "boot": previous.identity.boot,
+                "session": identity.session,
+                "uid": identity.uid,
+                "timestamp": identity.timestamp,
+                "boot": identity.boot,
                 "lock_on_disconnect": lock_on_disconnect,
             })
             .to_string()
@@ -301,7 +342,7 @@ fn replace_policy(path: &Path, lock_on_disconnect: bool) -> io::Result<()> {
         )?;
         file.sync_all()?;
         fs::rename(&temporary, path)?;
-        File::open(parent)?.sync_all()
+        directory.sync_all()
     })();
     if result.is_err() {
         let _ = fs::remove_file(&temporary);
@@ -576,12 +617,22 @@ pub fn release_unlocked(path: &Path) -> io::Result<()> {
 }
 
 fn clear_marker(path: &Path) -> io::Result<()> {
-    fs::remove_file(path)?;
-    File::open(
+    let directory = File::open(
         path.parent()
             .ok_or_else(|| failure("missing marker directory"))?,
-    )?
-    .sync_all()?;
+    )?;
+    if policy_update_pending(path)? {
+        // Keep a secure, identifiable marker until guard removal succeeds.
+        // If final marker deletion fails, retries still require the lock.
+        let marker = read(path)?.ok_or_else(|| failure("active-session marker missing"))?;
+        write_policy_marker(path, &marker.identity, true, &directory)?;
+        fs::remove_file(policy_guard(path))?;
+        directory.sync_all()?;
+    }
+    fs::remove_file(path)?;
+    if let Err(error) = directory.sync_all() {
+        eprintln!("recovery marker removal was not synced; crash recovery may retry: {error}");
+    }
     Ok(())
 }
 
@@ -815,9 +866,26 @@ esac
         assert!(disconnect_lock_policy(&path).unwrap());
         fs::write(
             &path,
+            r#"{"session":"wayland-1","uid":"1000","timestamp":"1","boot":"boot","lock_on_disconnect":false}"#,
+        )
+        .unwrap();
+        assert!(!disconnect_lock_policy(&path).unwrap());
+        fs::write(policy_guard(&path), []).unwrap();
+        assert!(disconnect_lock_policy(&path).unwrap());
+        fs::remove_file(policy_guard(&path)).unwrap();
+        fs::create_dir(policy_guard(&path)).unwrap(); // remove_file must fail.
+        assert!(clear_marker(&path).is_err());
+        assert!(disconnect_lock_policy(&path).unwrap());
+        fs::remove_dir(policy_guard(&path)).unwrap();
+        assert!(disconnect_lock_policy(&path).unwrap());
+        clear_marker(&path).unwrap();
+        assert!(!path.exists());
+        fs::write(
+            &path,
             r#"{"session":"wayland-1","uid":"1000","timestamp":"1","boot":"boot","lock_on_disconnect":"false"}"#,
         )
         .unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
         let retained = fs::read(&path).unwrap();
         assert!(disconnect_lock_policy(&path).is_err());
         assert!(secure_pending(&path, false).is_err());

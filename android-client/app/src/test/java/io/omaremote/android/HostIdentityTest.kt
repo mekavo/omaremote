@@ -42,4 +42,10 @@ class HostIdentityTest {
         val trust = PinnedHostTrust("ab".repeat(32))
         try { trust.checkServerTrusted(emptyArray(), "EC"); fail("Missing certificate accepted") } catch (_: CertificateException) { }
     }
+    @Test fun savedEndpointsAcceptBareIpv6AndShareDnsCleanupIdentity() {
+        assertEquals("[fd00::1234]:47991", validatedHostAuthority(normalizeAddress("fd00::1234")))
+        assertEquals("[fd00::1234]:47991", normalizeAddress("[fd00::1234]:47991"))
+        assertEquals("192.0.2.4:47991", normalizeAddress("192.0.2.4"))
+        assertEquals(normalizeAddress("Laptop.example"), normalizeAddress("laptop.example:47991"))
+    }
 }

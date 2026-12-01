@@ -20,11 +20,16 @@ internal fun explicitCleanupConfirmation(close: Result<Unit>): Result<Unit> {
     if (response.status != 409) return close
     return when (response.code) {
         "session_cleanup_complete" -> Result.success(Unit)
-        "session_not_current" -> Result.failure(
-            HostResponseFailure(426, ConnectionStage.DESKTOP, "cleanup_confirmation_unsupported")
-        )
         else -> close
     }
+}
+
+
+/** An expired ticket cannot confirm a disconnect, but a known lease can still be closed. */
+internal fun canCloseAcceptedLeaseAfterCancellation(result: Result<Unit>, lease: String?): Boolean {
+    if (result.isSuccess) return true
+    val error = result.exceptionOrNull() as? HostResponseFailure ?: return false
+    return lease != null && error.status == 409 && error.code == "startup_ticket_unknown"
 }
 
 

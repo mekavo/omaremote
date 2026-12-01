@@ -69,11 +69,13 @@ Item {
             property string buffer: ""
             property string nonce: ""
             property bool received: false
-            Component.onCompleted: {
-                adapter.connections++
-                if (adapter.connections > 4 || !adapter.socketReady) connected = false
+            property bool admitted: false
+            function releaseSlot() {
+                if (!client.admitted) return
+                client.admitted = false
+                adapter.connections--
             }
-            Component.onDestruction: { adapter.connections-- }
+            Component.onDestruction: releaseSlot()
             function reply(ok, reason) {
                 if (!connected) return
                 write(JSON.stringify({protocol: 1, nonce: nonce, ok: ok, error: reason || ""}) + "\n")
@@ -81,14 +83,27 @@ Item {
                 connected = false
             }
             onConnectionStateChanged: {
-                if (!connected && adapter.pending === client) {
+                if (client.connected) {
+                    if (!client.admitted) {
+                        if (!adapter.socketReady || adapter.connections >= 4) {
+                            client.connected = false
+                            return
+                        }
+                        client.admitted = true
+                        adapter.connections++
+                    }
+                    return
+                }
+                client.releaseSlot()
+                client.buffer = ""
+                if (adapter.pending === client) {
                     adapter.cancelOwnedAuthentication()
                     adapter.finish(false, "cancelled")
                 }
             }
             property Timer requestTimer: Timer {
                 interval: 2000
-                running: client.connected && !client.received
+                running: client.admitted && client.connected && !client.received
                 onTriggered: { client.buffer = ""; client.reply(false, "incomplete") }
             }
             parser: SplitParser {
@@ -97,6 +112,10 @@ Item {
                 // hex-encoded UTF-8 password bytes, so split characters are safe.
                 splitMarker: ""
                 onRead: function(data) {
+                    if (!client.admitted || !client.connected || !adapter.socketReady) {
+                        client.connected = false
+                        return
+                    }
                     if (client.received || !/^[\x00-\x7f]*$/.test(data) || client.buffer.length + data.length > 4096) {
                         client.buffer = ""; client.reply(false, "invalid"); return
                     }

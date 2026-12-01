@@ -15,7 +15,7 @@ android {
         applicationId = "io.omaremote.android"
         minSdk = 28
         targetSdk = 36
-        versionCode = 83
+        versionCode = 85
         versionName = "0.4.77-preview-dev"
         testInstrumentationRunner = if (providers.gradleProperty("omaremoteShortcutUiTest").orNull == "true")
             "io.omaremote.android.ShortcutUiInstrumentation" else if (providers.gradleProperty("omaremoteResizeUiTest").orNull == "true")

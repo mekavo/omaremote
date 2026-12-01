@@ -60,6 +60,7 @@ internal fun connectionHttpProblem(status: Int, stage: ConnectionStage, code: St
     status == 409 && code == "desktop_resize_inhibited" -> ConnectionProblem("Desktop resizing paused", "Gaming activity or a host restriction prevents resizing. Reconnect with Match desktop to device off to keep the existing desktop size.", false)
     status == 409 && code == "desktop_layout_unavailable" -> ConnectionProblem("Device-sized desktop unavailable", "Turn off Match desktop to device in Settings, or enable compatible display support on the host.", false)
     status == 409 && code == "managed_requires_webrtc" -> ConnectionProblem("Live video support required", "Update the host and Android client together to use a device-sized desktop.", false)
+    status == 409 && code == "login_in_progress" -> ConnectionProblem("Another sign-in is in progress", "Wait a moment and try again.", true)
     status == 409 && code == "session_recovering" -> ConnectionProblem("Host is temporarily busy", "Choose Retry. If this continues, check Omaremote Host on the laptop and update both devices.", true)
     status == 409 && stage == ConnectionStage.DESKTOP && code == "media_session_interrupted" -> ConnectionProblem("Desktop stream interrupted", "The host ended this interrupted stream. Reconnecting with your saved sign-in.", true)
     status == 409 && stage == ConnectionStage.DESKTOP -> ConnectionProblem("Desktop session ended", "The host no longer recognizes this session. Connect again to open a fresh session.", false)

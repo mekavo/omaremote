@@ -116,18 +116,8 @@ pub fn managed_dimensions(layout: crate::display::Layout) -> io::Result<(u32, u3
         scaled_dimension(layout.height as f64, scale)?,
     ))
 }
-pub fn configuration(selected: Option<&crate::display::Output>) -> io::Result<Value> {
-    let args: Vec<_> = std::env::args().collect();
-    let option = |key| args.windows(2).find(|v| v[0] == key).map(|v| v[1].as_str());
-    let cert = option("--tls-cert").ok_or_else(|| io::Error::other("media requires TLS"))?;
-    let fingerprint = crate::tls::fingerprint(std::path::Path::new(cert))?
-        .replace(':', "")
-        .to_ascii_lowercase();
-    let bind = option("--bind")
-        .unwrap_or(crate::DEFAULT_BIND)
-        .parse::<std::net::SocketAddr>()
-        .map_err(|_| io::Error::other("invalid media endpoint"))?;
-    let endpoint = if bind.ip().is_unspecified() {
+fn local_media_endpoint(bind: std::net::SocketAddr) -> std::net::SocketAddr {
+    if bind.ip().is_unspecified() {
         std::net::SocketAddr::new(
             if bind.is_ipv4() {
                 std::net::Ipv4Addr::LOCALHOST.into()
@@ -138,7 +128,21 @@ pub fn configuration(selected: Option<&crate::display::Output>) -> io::Result<Va
         )
     } else {
         bind
-    };
+    }
+}
+
+pub fn configuration(
+    selected: Option<&crate::display::Output>,
+    bind: Option<std::net::SocketAddr>,
+) -> io::Result<Value> {
+    let args: Vec<_> = std::env::args().collect();
+    let option = |key| args.windows(2).find(|v| v[0] == key).map(|v| v[1].as_str());
+    let cert = option("--tls-cert").ok_or_else(|| io::Error::other("media requires TLS"))?;
+    let fingerprint = crate::tls::fingerprint(std::path::Path::new(cert))?
+        .replace(':', "")
+        .to_ascii_lowercase();
+    let endpoint =
+        local_media_endpoint(bind.ok_or_else(|| io::Error::other("media listener unavailable"))?);
     let output = Command::new("timeout")
         .args(["--kill-after=1s", "2s", "hyprctl", "monitors", "-j"])
         .output()?;
@@ -410,16 +414,16 @@ impl Media {
 
     pub fn signal(&mut self, value: &Value) -> io::Result<()> {
         validate_signal(value)?;
-        if value["type"] == "answer" {
-            if self.answered {
-                return Err(io::Error::new(
-                    io::ErrorKind::AlreadyExists,
-                    "media answer already set",
-                ));
-            }
-            self.answered = true;
+        let answer = value["type"] == "answer";
+        if answer && self.answered {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "media answer already set",
+            ));
         }
-        self.write(value)
+        self.write(value)?;
+        self.answered |= answer;
+        Ok(())
     }
 
     pub fn events(&mut self) -> Vec<Value> {
@@ -490,12 +494,65 @@ impl Drop for Media {
 mod tests {
     use super::*;
     #[test]
+    fn local_media_endpoint_uses_the_assigned_port_and_address_family() {
+        let listener = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+        let bound = listener.local_addr().unwrap();
+        assert_ne!(bound.port(), 0);
+        assert_eq!(
+            local_media_endpoint(bound),
+            format!("127.0.0.1:{}", bound.port()).parse().unwrap(),
+        );
+        assert_eq!(
+            local_media_endpoint("[::]:47991".parse().unwrap()),
+            "[::1]:47991".parse().unwrap(),
+        );
+        let explicit = "192.0.2.10:47991".parse().unwrap();
+        assert_eq!(local_media_endpoint(explicit), explicit);
+    }
+
+    #[test]
     fn concurrent_media_startup_is_bounded() {
         let first = launch_permit().unwrap();
         assert!(launch_permit().is_err());
         drop(first);
         assert!(launch_permit().is_ok());
     }
+    #[test]
+    fn oversized_answer_does_not_consume_the_answer_slot() {
+        let mut child = Command::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let input = child.stdin.take().unwrap();
+        let (_, events) = std::sync::mpsc::channel();
+        let mut media = Media {
+            child: Some(child),
+            reaped: Arc::new(AtomicBool::new(false)),
+            input,
+            events,
+            failed: Arc::new(AtomicBool::new(false)),
+            reader: None,
+            answered: false,
+            connected: Arc::new(AtomicBool::new(false)),
+            started: Instant::now(),
+            deferred: None,
+        };
+
+        let oversized = json!({"type":"answer", "sdp":"\n".repeat(65536)});
+        assert_eq!(
+            media.signal(&oversized).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert!(!media.failed.load(Ordering::Acquire));
+        let corrected = json!({"type":"answer", "sdp":"corrected"});
+        assert!(media.signal(&corrected).is_ok());
+        assert_eq!(
+            media.signal(&corrected).unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+    }
+
     #[test]
     fn signals_are_bounded_and_only_answers_and_candidates_are_accepted() {
         assert!(validate_signal(&json!({"type":"answer","sdp":"synthetic"})).is_ok());

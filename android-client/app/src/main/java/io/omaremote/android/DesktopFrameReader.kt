@@ -44,7 +44,11 @@ internal class DesktopFrameReader(input: InputStream) {
             if (read == 0) throw ProtocolException("Desktop frame made no progress")
             offset += read
         }
-        if (input.read() != 13 || input.read() != 10) throw ProtocolException("Invalid desktop frame terminator")
+        for (expected in intArrayOf(13, 10)) {
+            val actual = input.read()
+            if (actual < 0) throw EOFException("Desktop frame terminator ended")
+            if (actual != expected) throw ProtocolException("Invalid desktop frame terminator")
+        }
         return bytes
     }
 

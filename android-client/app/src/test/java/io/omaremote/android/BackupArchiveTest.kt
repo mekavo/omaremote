@@ -4,6 +4,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BackupArchiveTest {
+    @Test fun exportLimitReportsOversizedUtf8FieldAndCombinedLibrary() {
+        val host = ServerProfile("host", "é".repeat(32_768), "192.0.2.1", "")
+        BackupArchive.validateExportSize(listOf(host), emptyList())
+        val fieldFailure = runCatching {
+            BackupArchive.validateExportSize(listOf(host.copy(name = host.name + "a")), emptyList())
+        }.exceptionOrNull()
+        assertEquals("Host 1 name is too long for a backup.", fieldFailure?.message)
+        val libraryFailure = runCatching {
+            BackupArchive.validateExportSize(List(32) { host.copy(id = "host-$it") }, emptyList())
+        }.exceptionOrNull()
+        assertEquals("The connection library is too large for a backup.", libraryFailure?.message)
+    }
+
     @Test fun importsPriorVersionTwoAndThreeWithoutInventingLinuxPasswords() {
         for(version in listOf(2,3)) {
             val header="OMAREMOTE-BACKUP-$version\n".toByteArray()

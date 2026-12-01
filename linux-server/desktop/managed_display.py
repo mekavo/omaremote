@@ -390,12 +390,16 @@ class Hyprland:
 
     def reattach_empty_originals(self, originals):
         """Restore only proven orphaned empty originals; never edit rules."""
-        for original in originals:
-            if original['id'] <= 0:
-                continue
+        def snapshot():
             raw = json.loads(self.call('-j', 'workspaces'))
             if not isinstance(raw, list) or len(raw) > 128:
                 raise DisplayError('unsupported_workspace_topology')
+            return raw
+
+        raw = snapshot()
+        for original in originals:
+            if original['id'] <= 0:
+                continue
             matches = [item for item in raw if isinstance(item, dict) and item.get('id') == original['id']]
             if not matches:
                 continue
@@ -428,7 +432,7 @@ class Hyprland:
                     ', monitor=' + monitor + '})) end)()')
             if self.call('eval', code).strip() != 'ok':
                 raise DisplayError('workspace_handoff_not_confirmed')
-            raw = json.loads(self.call('-j', 'workspaces'))
+            raw = snapshot()
             moved = next((entry for entry in raw if isinstance(entry, dict) and entry.get('id') == original['id']), None)
             if moved is None or (moved.get('name'), moved.get('monitor')) != (original['name'], original['monitor']):
                 raise DisplayError('workspace_handoff_not_confirmed')
@@ -498,14 +502,22 @@ class ManagedDisplay:
         # identity and lease; an existing unowned output is never adopted.
         self.output_name = 'OMAREMOTE-' + hashlib.sha256(
             (str(self.identity['uid']) + ':' + str(directory)).encode()).hexdigest()[:32]
+        self.directory_fd, self.lock_fd = self.acquire_state_lock(directory)
+
+    @classmethod
+    def acquire_state_lock(cls, directory):
+        directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        lock_fd = None
         try:
-            self.directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            self.lock_fd = os.open('display.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW,
-                                   0o600, dir_fd=self.directory_fd)
-            self._private(self.lock_fd)
-            fcntl.flock(self.lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            lock_fd = os.open('display.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW,
+                              0o600, dir_fd=directory_fd)
+            cls._private(lock_fd)
+            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return directory_fd, lock_fd
         except BaseException:
-            self.close()
+            if lock_fd is not None:
+                os.close(lock_fd)
+            os.close(directory_fd)
             raise
 
     @staticmethod
@@ -734,6 +746,11 @@ class ManagedDisplay:
                     if reason is not None:
                         raise DisplayError(reason)
                     bank_plan = omarchy_workspaces.make_plan(self.backend, workspace_env)
+                    if bank_plan.monitor != active['monitor'] or not any(
+                        origin['id'] == active['id'] and origin['name'] == active['name']
+                        for origin in bank_plan.origins
+                    ):
+                        raise DisplayError('omarchy_workspace_selection_changed')
                 except ImportError as error:
                     raise DisplayError('omarchy_workspace_adapter_unavailable') from error
                 except omarchy_workspaces.WorkspaceCompatibilityError as error:
@@ -878,7 +895,9 @@ class ManagedDisplay:
                                              record['output'], bank['monitor'], bank['block'],
                                              empty_origins={item['id'] for item in bank['origins'] if item['windows'] == 0},
                                              recovery_events=bank['events'])
-            omarchy_workspaces.restore_shifts(self.backend, bank.get('shifts', []), journal_bank,
+            shifts = [{'old': event.get('old'), 'new': event.get('new')}
+                      for event in bank['events'] if event.get('kind') == 'placeholder-shift']
+            omarchy_workspaces.restore_shifts(self.backend, shifts, journal_bank,
                                                record['output'])
             selected = record['workspace']['selected']
             original = next(item for item in record['workspace']['before'] if item['id'] == selected)

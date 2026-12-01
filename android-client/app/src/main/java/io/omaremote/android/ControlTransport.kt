@@ -86,8 +86,12 @@ internal class ControlTransport : Closeable {
                 if (parts.size != 2 || fields.put(parts[0].lowercase(), parts[1].trim()) != null) throw IOException("Ambiguous control headers")
             }
             if (fields.containsKey("transfer-encoding")) throw IOException("Unsupported control framing")
-            val length = fields["content-length"]?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }?.toIntOrNull()
-                ?.takeIf { it in 0..131072 } ?: throw IOException("Invalid control length")
+            val lengthHeader = fields["content-length"]
+            val length = if (status == 204 && lengthHeader == null) 0 else {
+                lengthHeader?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }?.toIntOrNull()
+                    ?.takeIf { it in 0..131072 && (status != 204 || it == 0) }
+                    ?: throw IOException("Invalid control length")
+            }
             phase = "read_body"
             val remaining = ByteArray(length)
             var received = 0

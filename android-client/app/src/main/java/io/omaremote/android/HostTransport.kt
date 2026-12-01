@@ -19,6 +19,24 @@ internal fun normalizedFingerprint(value: String): String {
 
 internal fun certificateFingerprint(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 255) }
 
+internal fun normalizeAddress(address: String): String {
+    val value = address.trim().removePrefix("http://").removePrefix("https://").removeSuffix("/")
+    val host = when {
+        value.startsWith("[") -> {
+            val end = value.indexOf(']')
+            if (end >= 0 && value.substring(end + 1).matches(Regex("(?::[0-9]+)?"))) {
+                value.substring(0, end + 1)
+            } else value
+        }
+        value.count { it == ':' } > 1 && !value.startsWith("[") -> "[$value]"
+        else -> {
+            val host = if (value.substringAfter(":", "").all(Char::isDigit)) value.substringBefore(":") else value
+            host.lowercase()
+        }
+    }
+    return "$host:47991"
+}
+
 internal fun validatedHostAuthority(address: String): String {
     require(address.isNotEmpty() && address.none { it.isWhitespace() || it.code < 32 || it.code == 127 })
     val uri = URI("https://$address")

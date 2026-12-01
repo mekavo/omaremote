@@ -27,6 +27,11 @@ pub struct Registry {
 pub fn valid_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= 128 && !name.chars().any(char::is_control)
 }
+enum RegistryWrite {
+    Synced,
+    PublishedUnsynced(io::Error),
+}
+
 impl Registry {
     pub fn new(path: PathBuf) -> Self {
         Self { path }
@@ -70,32 +75,48 @@ impl Registry {
             .cloned()
             .ok_or_else(|| io::Error::other("invalid registry records"))
     }
-    fn write(&self, records: &serde_json::Map<String, serde_json::Value>) -> io::Result<()> {
-        if let Some(parent) = self.path.parent() {
-            state_paths::ensure_state_directory(parent)?;
-        }
+    fn write(
+        &self,
+        records: &serde_json::Map<String, serde_json::Value>,
+        sync_directory: impl FnOnce(&fs::File) -> io::Result<()>,
+    ) -> io::Result<RegistryWrite> {
+        let parent = self
+            .path
+            .parent()
+            .ok_or_else(|| io::Error::other("missing registry directory"))?;
+        state_paths::ensure_state_directory(parent)?;
+        let directory = fs::File::open(parent)?;
         let temporary = self.path.with_extension(format!("{}.tmp", random()?));
         let result = (|| {
             let mut file = fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .mode(0o600)
-                .custom_flags(0o400000)
+                .custom_flags(libc::O_NOFOLLOW)
                 .open(&temporary)?;
             file.write_all(&serde_json::to_vec(records).map_err(io::Error::other)?)?;
             file.sync_all()?;
-            fs::rename(&temporary, &self.path)?;
-            if let Some(parent) = self.path.parent() {
-                fs::File::open(parent)?.sync_all()?;
-            }
-            Ok(())
+            fs::rename(&temporary, &self.path)
         })();
-        if result.is_err() {
+        if let Err(error) = result {
             let _ = fs::remove_file(&temporary);
+            return Err(error);
         }
-        result
+        Ok(match sync_directory(&directory) {
+            Ok(()) => RegistryWrite::Synced,
+            Err(error) => RegistryWrite::PublishedUnsynced(error),
+        })
     }
+
     pub fn issue(&self, name: &str) -> io::Result<(String, String)> {
+        self.issue_with_directory_sync(name, fs::File::sync_all)
+    }
+
+    fn issue_with_directory_sync(
+        &self,
+        name: &str,
+        sync_directory: impl FnOnce(&fs::File) -> io::Result<()>,
+    ) -> io::Result<(String, String)> {
         if !valid_name(name) {
             return Err(io::Error::other("invalid device name"));
         }
@@ -110,7 +131,14 @@ impl Registry {
             id.clone(),
             serde_json::json!({"name":name,"token_hash":digest(&token)}),
         );
-        self.write(&records)?;
+        if let RegistryWrite::PublishedUnsynced(error) = self.write(&records, sync_directory)? {
+            // The entry is already visible and can authenticate. Return its
+            // token so a normal retry reuses the record; durability is uncertain.
+            eprintln!(
+                "device_registry: issued entry visible; directory sync failed: {}",
+                error.kind()
+            );
+        }
         Ok((id, token))
     }
     pub fn name_for_token(&self, token: &str) -> io::Result<Option<String>> {
@@ -158,7 +186,18 @@ impl Registry {
         if records.remove(id).is_none() {
             return Err(io::Error::other("unknown device"));
         }
-        self.write(&records)
+        match self.write(&records, fs::File::sync_all)? {
+            RegistryWrite::Synced => Ok(()),
+            RegistryWrite::PublishedUnsynced(error) => {
+                eprintln!(
+                    "device_registry: revocation visible; directory sync failed: {}",
+                    error.kind()
+                );
+                Err(io::Error::other(
+                    "device revoked in the live registry but directory sync failed",
+                ))
+            }
+        }
     }
     pub fn list(&self) -> io::Result<Vec<(String, String)>> {
         Ok(self
@@ -184,6 +223,23 @@ mod tests {
         assert!(!valid_name(""));
         assert!(!valid_name(&"x".repeat(129)));
         assert!(!valid_name("phone\n"));
+    }
+
+    #[test]
+    fn issued_token_can_be_reused_after_registry_directory_sync_failure() {
+        let dir = std::env::temp_dir().join(format!("omaremote-devices-{}", random().unwrap()));
+        fs::create_dir(&dir).unwrap();
+        let registry = Registry::new(dir.join("devices.json"));
+        let (id, token) = registry
+            .issue_with_directory_sync("Phone", |_| Err(io::Error::other("synthetic sync failure")))
+            .unwrap();
+        assert!(registry.authorized(&token));
+        assert_eq!(
+            registry.reuse_or_issue(&token, "Phone").unwrap(),
+            (id, token)
+        );
+        assert_eq!(registry.list().unwrap().len(), 1);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

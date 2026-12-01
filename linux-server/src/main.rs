@@ -185,6 +185,7 @@ fn main() -> std::io::Result<()> {
 
     validate_development_transport(&bind, tls_config.is_some())?;
     let listener = TcpListener::bind(&bind)?;
+    let bound_address = listener.local_addr()?;
     let token = load_or_create_token()?;
     let pairing = Arc::new(Mutex::new(PairingState {
         code: pairing_code()?,
@@ -195,7 +196,9 @@ fn main() -> std::io::Result<()> {
     let fingerprint = option("--tls-cert")
         .map(|cert| tls::fingerprint(Path::new(&cert)))
         .transpose()?;
-    let activity = Arc::new(Mutex::new(session::Session::default()));
+    let mut initial_session = session::Session::default();
+    initial_session.media_bind = Some(bound_address);
+    let activity = Arc::new(Mutex::new(initial_session));
     let _owner_server = owner::start(
         marker.parent().unwrap(),
         Arc::clone(&pairing),
@@ -240,7 +243,7 @@ fn main() -> std::io::Result<()> {
             }
         }
     });
-    eprintln!("omaremote-host listening on {bind}");
+    eprintln!("omaremote-host listening on {bound_address}");
 
     let workers = connections::WorkerLimit::new(32);
     for stream in listener.incoming() {
@@ -827,6 +830,11 @@ fn handle_once(
                     "application/json",
                     b"{\"error\":\"login_throttled\"}".to_vec(),
                 ),
+                Err(account::LoginError::InProgress) => (
+                    "409 Conflict",
+                    "application/json",
+                    b"{\"error\":\"login_in_progress\"}".to_vec(),
+                ),
                 Err(account::LoginError::Rejected) => (
                     "401 Unauthorized",
                     "application/json",
@@ -1063,7 +1071,12 @@ fn handle_once(
                 }
                 let lock_on_disconnect = state.lock_on_disconnect();
                 state.close();
-                let cleanup = if !lock_on_disconnect {
+                let cleanup = if state.display_operation.is_some() {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::WouldBlock,
+                        "display operation still in progress",
+                    ))
+                } else if !lock_on_disconnect {
                     display::recover(marker.parent().unwrap())
                         .and_then(|()| lock_recovery::release_unlocked(&marker))
                 } else {
@@ -1074,6 +1087,11 @@ fn handle_once(
                         state.acknowledge_lock();
                         ("204 No Content", "application/json", Vec::new())
                     }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => (
+                        "409 Conflict",
+                        "application/json",
+                        b"{\"error\":\"session_recovering\"}".to_vec(),
+                    ),
                     Err(_) => (
                         "500 Internal Server Error",
                         "application/json",
@@ -1484,7 +1502,7 @@ fn start_media_session(
             ));
         }
         let result = (|| -> std::io::Result<serde_json::Value> {
-            let mut config = media::configuration(state.display_output.as_ref())?;
+            let mut config = media::configuration(state.display_output.as_ref(), state.media_bind)?;
             config["cursor"] = match state.display_output.as_ref() {
                 Some(output) => managed_cursor(&config, output)?,
                 None => serde_json::Value::Null,
@@ -1567,55 +1585,62 @@ fn resize_private_media(
             .display_output
             .clone()
             .ok_or_else(|| std::io::Error::other("managed output unavailable"))?;
-        let generation =
-            state.rotate_private(Instant::now(), token, previous.unwrap_or(""), &lease)?;
-        state
-            .private_control
-            .as_mut()
-            .unwrap()
-            .prepare_resize(layout, &lease)?;
-        state.reserve_display_operation(generation, token, &lease)?;
         let resource = state
             .display_resource
             .clone()
             .ok_or_else(|| std::io::Error::other("display resource unavailable"))?;
-        state.set_display_operation_resource(generation, token, &lease, resource.clone())?;
-        drop(state);
-        let output =
-            match display::configure(credential_path().parent().unwrap(), layout, &resource) {
-                Ok(output) => output,
-                Err(error) => {
-                    if let Ok(mut state) = activity.lock() {
-                        if state.display_operation_valid(generation, token, &lease) {
-                            state.close();
-                        }
-                        state.release_display_operation(generation, token, &lease);
-                    }
-                    return Err(error);
-                }
-            };
-        if output.name != old.name {
-            if let Ok(mut state) = activity.lock() {
-                state.release_display_operation(generation, token, &lease);
-            }
-            return Err(std::io::Error::other("managed output identity changed"));
-        }
-        let mut state = activity
-            .lock()
-            .map_err(|_| std::io::Error::other("session unavailable"))?;
-        if !state.display_operation_valid(generation, token, &lease) {
-            state.release_display_operation(generation, token, &lease);
+        if state.display_operation.is_some() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::WouldBlock,
-                "display operation superseded",
+                "display operation busy",
             ));
         }
-        state.display_output = Some(output);
-        state.layout_changed = Some(Instant::now());
-        let mut config = media::configuration(state.display_output.as_ref())?;
-        state.private_control.as_mut().unwrap().commit_resize()?;
-        state.finish_display_operation(generation, token, &lease);
-        config["cursor"] = managed_cursor(&config, state.display_output.as_ref().unwrap())?;
+        let generation =
+            state.rotate_private(Instant::now(), token, previous.unwrap_or(""), &lease)?;
+        state.reserve_display_operation(generation, token, &lease)?;
+        let configured = (|| -> std::io::Result<_> {
+            state.set_display_operation_resource(generation, token, &lease, resource.clone())?;
+            state
+                .private_control
+                .as_mut()
+                .unwrap()
+                .prepare_resize(layout, &lease)?;
+            drop(state);
+
+            let output =
+                display::configure(credential_path().parent().unwrap(), layout, &resource)?;
+            if output.name != old.name {
+                return Err(std::io::Error::other("managed output identity changed"));
+            }
+            let mut state = activity
+                .lock()
+                .map_err(|_| std::io::Error::other("session unavailable"))?;
+            if !state.display_operation_valid(generation, token, &lease) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::WouldBlock,
+                    "display operation superseded",
+                ));
+            }
+            state.display_output = Some(output);
+            state.layout_changed = Some(Instant::now());
+            let mut config = media::configuration(state.display_output.as_ref(), state.media_bind)?;
+            config["cursor"] = managed_cursor(&config, state.display_output.as_ref().unwrap())?;
+            state.private_control.as_mut().unwrap().commit_resize()?;
+            state.finish_display_operation(generation, token, &lease);
+            Ok(config)
+        })();
+        let mut config = match configured {
+            Ok(config) => config,
+            Err(error) => {
+                if let Ok(mut state) = activity.lock() {
+                    if state.display_operation_valid(generation, token, &lease) {
+                        state.close();
+                    }
+                    state.release_display_operation(generation, token, &lease);
+                }
+                return Err(error);
+            }
+        };
         config["token"] = serde_json::json!(token);
         config["lease"] = serde_json::json!(lease);
         config["video_quality_profile"] = serde_json::json!(profile.as_str());
@@ -1971,13 +1996,21 @@ fn begin_ticketed_desktop_session(
             mouse::release_all()?;
             state.set_mouse_buttons(0);
         }
-        if registry.is_some() {
-            lock_recovery::mark_with_policy(
-                &credential_path().with_file_name("active-session"),
-                lock_on_disconnect,
-            )?;
-        }
-        state.commit_initial_operation(generation, token, &lease, lock_on_disconnect)
+        state.commit_initial_operation_with_policy(
+            generation,
+            token,
+            &lease,
+            lock_on_disconnect,
+            || {
+                if registry.is_some() {
+                    lock_recovery::mark_with_policy(
+                        &credential_path().with_file_name("active-session"),
+                        lock_on_disconnect,
+                    )?;
+                }
+                Ok(())
+            },
+        )
     })();
     let generation = result?;
     if let Some(guard) = reservation.as_mut() {
@@ -2028,16 +2061,19 @@ fn stream_frames(
             return stream.write_all(body.as_bytes());
         }
     };
-    let capture = match capture::LiveCapture::start() {
-        Ok(capture) => {
+    let (capture, first_frame) = match capture::LiveCapture::start()
+        .and_then(|capture| capture.frame().map(|frame| (capture, frame)))
+    {
+        Ok((capture, frame)) => {
             eprintln!("desktop capture: persistent MJPEG, 30 FPS target");
-            Some(capture)
+            (Some(capture), frame)
         }
         Err(error) => {
             eprintln!("desktop capture: compatibility mode: {error}");
-            None
+            (None, capture::frame()?)
         }
     };
+    let mut first_frame = Some(first_frame);
     stream.write_all(format!("HTTP/1.1 200 OK\r\nX-Omaremote-Protocol: 2\r\nX-Omaremote-Session: {lease}\r\nContent-Type: multipart/x-mixed-replace; boundary=omaremote-frame\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n").as_bytes())?;
     loop {
         if !activity
@@ -2056,9 +2092,10 @@ fn stream_frames(
                 return Err(std::io::Error::other("device authorization revoked"));
             }
         }
-        let frame = match &capture {
-            Some(capture) => capture.frame()?,
-            None => capture::frame()?,
+        let frame = match (first_frame.take(), &capture) {
+            (Some(frame), _) => frame,
+            (None, Some(capture)) => capture.frame()?,
+            (None, None) => capture::frame()?,
         };
         if !activity
             .lock()
@@ -2735,7 +2772,7 @@ fn load_token_at(path: &Path) -> std::io::Result<String> {
     )?;
     match fs::OpenOptions::new()
         .read(true)
-        .custom_flags(O_NOFOLLOW)
+        .custom_flags(O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)
     {
         Ok(file) => {
