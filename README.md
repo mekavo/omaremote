@@ -4,8 +4,7 @@ Omaremote lets you control an existing Omarchy / Hyprland workstation from
 a native Android app over a trusted LAN or VPN. It shares the physical
 desktop, including its screen and input, with anyone at the workstation.
 
-**Development preview.** The first public binary release is pending
-clean-system testing and release signing.
+**Installable preview** for x86-64 Omarchy workstations and Android phones.
 
 ## What you can do
 
@@ -14,12 +13,15 @@ clean-system testing and release signing.
 - Save hosts and encrypted credentials on Android.
 - Manage paired devices and sessions in the GTK host window.
 
-## Install on Omarchy
+## Install and connect
 
-When the binary preview is available, open [GitHub Releases](https://github.com/mekavo/omaremote/releases)
-and download `omaremote-host-install-x86_64.sh` and its `.sha256` file from
-the same release. In an unlocked Hyprland terminal, open the download folder
-and run:
+Open [GitHub Releases](https://github.com/mekavo/omaremote/releases) and use the
+Android APK and Omarchy installer from the same release.
+
+### Omarchy workstation
+
+Download `omaremote-host-install-x86_64.sh` and its `.sha256` file. In a
+terminal on your unlocked Omarchy desktop, open the download folder and run:
 
 ```sh
 sha256sum -c omaremote-host-install-x86_64.sh.sha256 && bash omaremote-host-install-x86_64.sh
@@ -27,12 +29,19 @@ sha256sum -c omaremote-host-install-x86_64.sh.sha256 && bash omaremote-host-inst
 
 Follow the prompts. The installer installs missing dependencies, sets up input
 and native lock integration, and prints the host address when the service is
-listening. In the matching Android app, enter that address, verify the host
-identity, and sign in with your Linux username and password.
+listening. Open **Omaremote Host** to see that address and its certificate
+fingerprint.
 
-See the [Linux host guide](linux-server/README.md) for firewall, VPN, and
-source-build instructions. To test before binaries are available, build the
-host from source and follow the [Android build guide](android-client/README.md).
+### Android phone
+
+Download `omaremote-android.apk` on your phone and open it. If Android asks,
+allow the browser or file manager to install the APK. Open **Omaremote**, enter
+the host address, compare the certificate fingerprint with the one shown on
+your workstation, and sign in with your Linux username and password.
+
+See the [Linux host guide](linux-server/README.md) for firewall, VPN, uninstall,
+and source-build instructions. For Android development, see the
+[Android build guide](android-client/README.md).
 
 Read the [security model](SECURITY.md) before enabling access. Direct exposure
 to the public internet is outside this preview's support scope.
