@@ -20,17 +20,20 @@ Android APK and Omarchy installer from the same release.
 
 ### Omarchy workstation
 
-Download `omaremote-host-install-x86_64.sh` and its `.sha256` file. In a
-terminal on your unlocked Omarchy desktop, open the download folder and run:
+Download `omaremote-host-install-x86_64.sh`. In a terminal on your unlocked
+Omarchy desktop, open the download folder and run:
 
 ```sh
-sha256sum -c omaremote-host-install-x86_64.sh.sha256 && bash omaremote-host-install-x86_64.sh
+bash omaremote-host-install-x86_64.sh
 ```
 
 Follow the prompts. The installer installs missing dependencies, sets up input
 and native lock integration, and prints the host address when the service is
 listening. Open **Omaremote Host** to see that address and its certificate
 fingerprint.
+
+To verify the download before running it, also download the matching `.sha256`
+file and run `sha256sum -c omaremote-host-install-x86_64.sh.sha256`.
 
 ### Android phone
 
